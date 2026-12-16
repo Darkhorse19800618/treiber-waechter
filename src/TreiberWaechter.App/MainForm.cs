@@ -1,0 +1,280 @@
+using System.Text.Json;
+using TreiberWaechter.Core;
+
+namespace TreiberWaechter.App;
+
+/// <summary>Hauptfenster (F15): Geräteübersicht, Verlauf, Sicherungen, Einstellungen.</summary>
+internal sealed class MainForm : Form
+{
+    private readonly Label _status = new() { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Button _checkNow = new() { Text = "Jetzt prüfen", AutoSize = true, Anchor = AnchorStyles.Right };
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+
+    private readonly ListView _devices = NewList(("Gerät", 280), ("Art", 140), ("Installiert", 110), ("Datum", 85), ("Status", 140), ("Verfügbar", 110), ("Hinweis", 300));
+    private readonly CheckBox _onlyAction = new() { Text = "Nur Geräte mit Handlungsbedarf", AutoSize = true, Checked = false };
+    private readonly Button _install = new() { Text = "Jetzt installieren", AutoSize = true, Enabled = false };
+    private readonly Button _excludeVersion = new() { Text = "Diese Version ausschließen", AutoSize = true, Enabled = false };
+    private readonly Button _excludeDevice = new() { Text = "Gerät ausschließen", AutoSize = true, Enabled = false };
+
+    private readonly ListView _history = NewList(("Zeit", 120), ("Art", 110), ("Gerät", 240), ("Alt", 100), ("Neu", 100), ("Meldung", 480));
+    private readonly Button _export = new() { Text = "Verlauf exportieren …", AutoSize = true };
+
+    private readonly ListView _backups = NewList(("Gerät", 280), ("Gesicherte Version", 130), ("Datum", 85), ("Ersetzt durch", 130), ("Gesichert am", 130));
+    private readonly Button _rollback = new() { Text = "Auf diese Version zurücksetzen", AutoSize = true, Enabled = false };
+
+    private readonly SettingsPanel _settings = new() { Dock = DockStyle.Fill };
+
+    private StatusDto? _lastStatus;
+    private List<HistoryEntry> _lastHistory = [];
+
+    public MainForm()
+    {
+        Text = "Treiber-Wächter";
+        Icon = TrayIcon.AppIcon;
+        StartPosition = FormStartPosition.CenterScreen;
+        Size = new Size(1200, 720);
+        MinimumSize = new Size(800, 480);
+        Font = new Font("Segoe UI", 9f);
+
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = 44, ColumnCount = 2, Padding = new Padding(8, 6, 8, 6) };
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.Controls.Add(_status, 0, 0);
+        top.Controls.Add(_checkNow, 1, 0);
+
+        _tabs.TabPages.Add(Page("Geräte", _devices, _onlyAction, _install, _excludeVersion, _excludeDevice));
+        _tabs.TabPages.Add(Page("Verlauf", _history, _export));
+        _tabs.TabPages.Add(Page("Sicherungen", _backups, _rollback));
+        var settingsPage = new TabPage("Einstellungen") { Padding = new Padding(8) };
+        settingsPage.Controls.Add(_settings);
+        _tabs.TabPages.Add(settingsPage);
+
+        Controls.Add(_tabs);
+        Controls.Add(top);
+
+        _checkNow.Click += async (_, _) => await Run(ServiceClient.SendAsync(Commands.CheckNow));
+        _onlyAction.CheckedChanged += (_, _) => FillDevices();
+        _devices.SelectedIndexChanged += (_, _) => UpdateDeviceButtons();
+        _install.Click += async (_, _) =>
+        {
+            if (Selected() is { OfferKey: { } key } d &&
+                Confirm($"„{d.OfferTitle}“ für {d.Name} jetzt installieren?\n\nVorher werden der bisherige Treiber und ein Wiederherstellungspunkt gesichert."))
+                await Run(ServiceClient.SendAsync(Commands.Approve, key));
+        };
+        _excludeVersion.Click += async (_, _) =>
+        {
+            if (Selected() is { OfferKey: { } key } d)
+                await Run(ServiceClient.SendAsync(Commands.ExcludeOffer, new ExcludeRequest(d.InstanceId, key)));
+        };
+        _excludeDevice.Click += async (_, _) =>
+        {
+            if (Selected() is not { } d) return;
+            var command = d.State == DeviceState.Ausgeschlossen ? Commands.RemoveExclusion : Commands.ExcludeDevice;
+            await Run(ServiceClient.SendAsync(command, new ExcludeRequest(d.InstanceId, null)));
+        };
+        _export.Click += (_, _) => ExportHistory();
+        _backups.SelectedIndexChanged += (_, _) => _rollback.Enabled = _backups.SelectedItems.Count == 1;
+        _rollback.Click += async (_, _) =>
+        {
+            if (_backups.SelectedItems.Count != 1 || _backups.SelectedItems[0].Tag is not BackupRecord b) return;
+            if (!Confirm($"{b.DeviceName} auf Version {b.Version} vom {Texts.Date(b.Date)} zurücksetzen?\n\nDie neuere Version wird danach nicht wieder automatisch installiert."))
+                return;
+            await Run(ServiceClient.SendAsync(Commands.Rollback, b.BackupId, TimeSpan.FromMinutes(5)));
+        };
+        _settings.Saved += async () => await RefreshAllAsync();
+        _tabs.SelectedIndexChanged += async (_, _) => await RefreshAllAsync();
+    }
+
+    public async Task RefreshAllAsync()
+    {
+        var response = await ServiceClient.SendAsync(Commands.Status);
+        if (!response.Ok)
+        {
+            _status.Text = "⚠ " + response.Message;
+            _status.ForeColor = Color.FromArgb(180, 30, 30);
+            _checkNow.Enabled = false;
+            return;
+        }
+
+        _lastStatus = response.Data!.Value.Deserialize<StatusDto>(Json.Compact)!;
+        _checkNow.Enabled = !_lastStatus.IsBusy;
+        _status.ForeColor = SystemColors.ControlText;
+        _status.Text = StatusLine(_lastStatus);
+        FillDevices();
+
+        switch (_tabs.SelectedIndex)
+        {
+            case 1:
+                _lastHistory = await ServiceClient.GetAsync<List<HistoryEntry>>(Commands.History, 1000) ?? [];
+                FillHistory();
+                break;
+            case 2:
+                FillBackups(await ServiceClient.GetAsync<List<BackupRecord>>(Commands.Backups) ?? []);
+                break;
+            case 3:
+                if (!_settings.Loaded) await _settings.LoadAsync(_lastStatus.Devices.Select(d => d.DeviceClass));
+                break;
+        }
+    }
+
+    private static string StatusLine(StatusDto s)
+    {
+        var updates = s.Devices.Count(d => d.State is DeviceState.UpdateVerfuegbar or DeviceState.FreigabeNoetig);
+        var problems = s.Devices.Count(d => d.State is DeviceState.Problem or DeviceState.KeinTreiber);
+        var parts = new List<string> { $"{s.Devices.Count} Geräte" };
+        if (updates > 0) parts.Add($"{updates} Updates verfügbar");
+        if (problems > 0) parts.Add($"{problems} mit Problem");
+        if (s.PendingReboots > 0) parts.Add("Neustart ausstehend");
+        var check = s.IsBusy && s.Activity is { } a
+            ? a
+            : s.LastCheckUtc is null ? "Noch nicht geprüft." : $"Zuletzt geprüft {Texts.DateTimeText(s.LastCheckUtc)}: {s.LastCheckResult}";
+        return string.Join(" · ", parts) + "   |   " + check;
+    }
+
+    private void FillDevices()
+    {
+        if (_lastStatus is null) return;
+        var selected = Selected()?.InstanceId;
+        _devices.BeginUpdate();
+        _devices.Items.Clear();
+        _devices.Groups.Clear();
+        var shown = _lastStatus.Devices.Where(d => !_onlyAction.Checked || d.State is not (DeviceState.Aktuell or DeviceState.Ausgeschlossen));
+        foreach (var group in shown.GroupBy(d => Texts.DeviceClass(d.DeviceClass)).OrderBy(g => g.Key))
+        {
+            var lvg = new ListViewGroup(group.Key) { CollapsedState = ListViewGroupCollapsedState.Expanded };
+            _devices.Groups.Add(lvg);
+            foreach (var d in group.OrderBy(d => d.Name))
+            {
+                var item = new ListViewItem([
+                    d.Name,
+                    Texts.DeviceClass(d.DeviceClass),
+                    d.Version ?? "–",
+                    Texts.Date(d.DriverDate),
+                    Texts.State(d.State),
+                    d.OfferVersion ?? (d.OfferKey is null ? "" : "neuer"),
+                    d.Note ?? "",
+                ], lvg) { Tag = d, ForeColor = Texts.StateColor(d.State), UseItemStyleForSubItems = true };
+                _devices.Items.Add(item);
+                if (d.InstanceId == selected) item.Selected = true;
+            }
+        }
+        _devices.EndUpdate();
+        UpdateDeviceButtons();
+    }
+
+    private void UpdateDeviceButtons()
+    {
+        var d = Selected();
+        var busy = _lastStatus?.IsBusy == true;
+        _install.Enabled = !busy && d is { OfferKey: not null } && d.State != DeviceState.Ausgeschlossen;
+        _excludeVersion.Enabled = d is { OfferKey: not null };
+        _excludeDevice.Enabled = d is not null;
+        _excludeDevice.Text = d?.State == DeviceState.Ausgeschlossen ? "Ausschluss aufheben" : "Gerät ausschließen";
+    }
+
+    private DeviceStatusDto? Selected() =>
+        _devices.SelectedItems.Count == 1 ? _devices.SelectedItems[0].Tag as DeviceStatusDto : null;
+
+    private void FillHistory()
+    {
+        _history.BeginUpdate();
+        _history.Items.Clear();
+        foreach (var e in _lastHistory)
+        {
+            _history.Items.Add(new ListViewItem([
+                Texts.DateTimeText(e.Time), Texts.Kind(e.Kind), e.DeviceName, e.OldVersion ?? "", e.NewVersion ?? "", e.Message,
+            ])
+            {
+                ForeColor = e.Kind switch
+                {
+                    HistoryKind.Fehlgeschlagen => Color.FromArgb(180, 30, 30),
+                    HistoryKind.Zurueckgesetzt => Color.FromArgb(160, 90, 0),
+                    HistoryKind.Installiert => Color.FromArgb(0, 120, 60),
+                    _ => SystemColors.WindowText,
+                },
+            });
+        }
+        _history.EndUpdate();
+    }
+
+    private void FillBackups(List<BackupRecord> backups)
+    {
+        _backups.BeginUpdate();
+        _backups.Items.Clear();
+        foreach (var b in backups)
+        {
+            _backups.Items.Add(new ListViewItem([
+                b.DeviceName, b.Version ?? "", Texts.Date(b.Date), b.ReplacedByVersion ?? "", Texts.DateTimeText(b.CreatedAt),
+            ]) { Tag = b });
+        }
+        _backups.EndUpdate();
+        _rollback.Enabled = false;
+    }
+
+    private void ExportHistory()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            FileName = $"Treiber-Verlauf-{DateTime.Now:yyyy-MM-dd}.csv",
+            Filter = "CSV-Datei (für Excel)|*.csv",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var devices = _lastStatus?.Devices ?? [];
+        File.WriteAllText(dialog.FileName, HistoryStore.ToCsv(_lastHistory), new System.Text.UTF8Encoding(true));
+        var devicesFile = Path.Combine(Path.GetDirectoryName(dialog.FileName)!, Path.GetFileNameWithoutExtension(dialog.FileName) + "-Geraete.csv");
+        File.WriteAllLines(devicesFile,
+            new[] { "Gerät;Art;Version;Datum;Anbieter;Status" }
+                .Concat(devices.Select(d => string.Join(';', Clean(d.Name), Clean(Texts.DeviceClass(d.DeviceClass)), Clean(d.Version),
+                    Texts.Date(d.DriverDate), Clean(d.Provider), Texts.State(d.State)))),
+            new System.Text.UTF8Encoding(true));
+        MessageBox.Show(this, $"Gespeichert:\n{dialog.FileName}\n{devicesFile}", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+        static string Clean(string? v) => (v ?? "").Replace(';', ',').TrimStart('=', '+', '-', '@');
+    }
+
+    private async Task Run(Task<PipeResponse> call)
+    {
+        UseWaitCursor = true;
+        try
+        {
+            var response = await call;
+            if (!response.Ok) MessageBox.Show(this, response.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            await RefreshAllAsync();
+        }
+        finally
+        {
+            UseWaitCursor = false;
+        }
+    }
+
+    private bool Confirm(string text) =>
+        MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+
+    private static ListView NewList(params (string Title, int Width)[] columns)
+    {
+        var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
+        foreach (var (title, width) in columns) list.Columns.Add(title, width);
+        return list;
+    }
+
+    private static TabPage Page(string title, Control main, params Control[] actions)
+    {
+        var page = new TabPage(title) { Padding = new Padding(8) };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
+        bar.Controls.AddRange(actions);
+        page.Controls.Add(main);
+        page.Controls.Add(bar);
+        return page;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // Schließen versteckt nur das Fenster; das Programm bleibt im Infobereich.
+        if (e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+        }
+        base.OnFormClosing(e);
+    }
+}

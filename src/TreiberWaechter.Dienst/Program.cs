@@ -1,0 +1,39 @@
+using Microsoft.Extensions.Logging.EventLog;
+using TreiberWaechter.Core;
+using TreiberWaechter.Dienst;
+using TreiberWaechter.Windows;
+
+// Testlauf von Hand (als Administrator): zeigt Geräte und gefundene Updates, installiert nichts.
+if (args.Contains("--testlauf", StringComparer.OrdinalIgnoreCase))
+{
+    return await DryRun.RunAsync();
+}
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services.AddWindowsService(o => o.ServiceName = "TreiberWaechter");
+builder.Logging.AddEventLog(new EventLogSettings { SourceName = "TreiberWaechter", LogName = "Application" });
+
+builder.Services.AddSingleton<WindowsSystemConditions>();
+builder.Services.AddSingleton<CheckTrigger>();
+builder.Services.AddSingleton(sp =>
+{
+    var logger = sp.GetRequiredService<ILogger<UpdateEngine>>();
+    void Log(string m) => logger.LogInformation("{Message}", m);
+    return new UpdateEngine(
+        new WmiDeviceInventory(),
+        [new WindowsUpdateDriverSource(Log)],
+        new DriverBackup(AppPaths.Backups, Log),
+        sp.GetRequiredService<WindowsSystemConditions>(),
+        new JsonFileStore<Settings>(AppPaths.Settings, () => new Settings()),
+        new JsonFileStore<EngineState>(AppPaths.State, () => new EngineState()),
+        new HistoryStore(AppPaths.History),
+        log: Log)
+    {
+        BootTimeUtc = WindowsSystemConditions.BootTimeUtc,
+    };
+});
+builder.Services.AddHostedService<SchedulerWorker>();
+builder.Services.AddHostedService<PipeServer>();
+
+await builder.Build().RunAsync();
+return 0;

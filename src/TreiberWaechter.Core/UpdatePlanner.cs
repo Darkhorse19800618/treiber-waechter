@@ -1,0 +1,79 @@
+namespace TreiberWaechter.Core;
+
+/// <summary>
+/// Entscheidet für ein Gerät und ein gefundenes Angebot, was passieren soll.
+/// Reine Logik ohne Systemzugriff, damit sie vollständig getestet werden kann.
+/// </summary>
+public static class UpdatePlanner
+{
+    public static UpdateDecision Decide(
+        DeviceInfo device,
+        DriverOffer offer,
+        Settings settings,
+        DateTime nowUtc,
+        IReadOnlySet<string> approvedOfferKeys)
+    {
+        if (settings.IsDeviceExcluded(device.InstanceId))
+            return new(DecisionKind.Uebersprungen, "Gerät ist von Updates ausgeschlossen.");
+
+        if (settings.IsOfferExcluded(device.InstanceId, offer))
+            return new(DecisionKind.Uebersprungen, "Diese Treiberversion ist ausgeschlossen.");
+
+        if (offer.IsBeta && !settings.AllowBeta)
+            return new(DecisionKind.Uebersprungen, "Beta-Treiber sind nicht zugelassen.");
+
+        if (!DriverVersion.IsNewer(offer, device.Driver))
+            return new(DecisionKind.Uebersprungen, "Der installierte Treiber ist gleich alt oder neuer.");
+
+        var approved = approvedOfferKeys.Contains(offer.Key);
+
+        // Die Wartezeit gilt nur für die automatische Installation. Wer ausdrücklich freigibt, entscheidet selbst.
+        if (!approved && settings.WaitDays > 0)
+        {
+            var since = offer.PublishedAt ?? offer.DriverDate;
+            if (since is null)
+                return new(DecisionKind.Zurueckgehalten, "Veröffentlichungsdatum unbekannt, daher keine automatische Installation.");
+            var until = since.Value.AddDays(settings.WaitDays);
+            if (until > nowUtc)
+                return new(DecisionKind.Zurueckgehalten, $"Wartezeit läuft bis {until.ToLocalTime():dd.MM.yyyy}.", until);
+        }
+
+        if (approved) return new(DecisionKind.Installieren, "Vom Nutzer freigegeben.");
+
+        return settings.ModeFor(device.DeviceClass) switch
+        {
+            UpdateMode.Automatisch => new(DecisionKind.Installieren, "Automatikmodus."),
+            UpdateMode.NachFreigabe => new(DecisionKind.FreigabeNoetig, "Wartet auf Freigabe."),
+            _ => new(DecisionKind.NurMelden, "Modus „Nur melden“."),
+        };
+    }
+
+    /// <summary>
+    /// Wählt aus mehreren Angeboten für ein Gerät das beste: ranghöchste Quelle zuerst,
+    /// dann das neueste. Angebote, die nicht neuer sind, fallen weg.
+    /// </summary>
+    public static DriverOffer? PickBest(DeviceInfo device, IEnumerable<DriverOffer> offers, Func<string, int> sourceRank)
+    {
+        return offers
+            .Where(o => device.Matches(o.HardwareId))
+            .Where(o => DriverVersion.IsNewer(o, device.Driver))
+            .OrderBy(o => sourceRank(o.SourceId))
+            .ThenByDescending(o => o.DriverDate ?? DateTime.MinValue)
+            .ThenByDescending(o => DriverVersion.Parse(o.DriverVersion) ?? new Version(0, 0))
+            .FirstOrDefault();
+    }
+
+    public static DeviceState StateFor(DeviceInfo device, UpdateDecision? decision, Settings settings)
+    {
+        if (settings.IsDeviceExcluded(device.InstanceId)) return DeviceState.Ausgeschlossen;
+        if (device.HasProblem && device.Driver is null) return DeviceState.KeinTreiber;
+        if (device.HasProblem) return DeviceState.Problem;
+        return decision?.Kind switch
+        {
+            DecisionKind.Installieren or DecisionKind.NurMelden => DeviceState.UpdateVerfuegbar,
+            DecisionKind.FreigabeNoetig => DeviceState.FreigabeNoetig,
+            DecisionKind.Zurueckgehalten => DeviceState.Wartezeit,
+            _ => DeviceState.Aktuell,
+        };
+    }
+}

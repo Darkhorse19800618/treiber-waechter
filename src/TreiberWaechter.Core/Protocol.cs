@@ -1,0 +1,67 @@
+using System.Text.Json;
+
+namespace TreiberWaechter.Core;
+
+/// <summary>Anzeige-Daten eines Geräts für die Oberfläche.</summary>
+public sealed record DeviceStatusDto
+{
+    public required string InstanceId { get; init; }
+    public required string Name { get; init; }
+    public string DeviceClass { get; init; } = "";
+    public string? Manufacturer { get; init; }
+    public string? Version { get; init; }
+    public DateTime? DriverDate { get; init; }
+    public string? Provider { get; init; }
+    public DeviceState State { get; init; }
+    public string? OfferKey { get; init; }
+    public string? OfferTitle { get; init; }
+    public string? OfferVersion { get; init; }
+    public DateTime? OfferDate { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed record StatusDto
+{
+    public DateTime? LastCheckUtc { get; init; }
+    public string? LastCheckResult { get; init; }
+    public DateTime? NextCheckUtc { get; init; }
+    public bool IsBusy { get; init; }
+    public string? Activity { get; init; }
+    public int PendingReboots { get; init; }
+    public string ServiceVersion { get; init; } = "";
+    public List<DeviceStatusDto> Devices { get; init; } = [];
+}
+
+/// <summary>Befehle der Oberfläche an den Dienst über die Named Pipe.</summary>
+public static class Commands
+{
+    public const string Status = "status";
+    public const string History = "verlauf";
+    public const string GetSettings = "einstellungen-lesen";
+    public const string SaveSettings = "einstellungen-speichern";
+    public const string CheckNow = "jetzt-pruefen";
+    public const string Approve = "freigeben";
+    public const string Backups = "sicherungen";
+    public const string Rollback = "zuruecksetzen";
+    public const string ExcludeDevice = "geraet-ausschliessen";
+    public const string ExcludeOffer = "version-ausschliessen";
+    public const string RemoveExclusion = "ausschluss-entfernen";
+    public const string UserBusy = "nutzer-beschaeftigt";
+}
+
+public sealed record PipeRequest(string Command, JsonElement? Data = null);
+
+public sealed record PipeResponse(bool Ok, string? Message = null, JsonElement? Data = null)
+{
+    public static PipeResponse Success(object? data = null, string? message = null) =>
+        new(true, message, data is null ? null : JsonSerializer.SerializeToElement(data, Json.Compact));
+
+    public static PipeResponse Failure(string message) => new(false, message);
+}
+
+public sealed record ExcludeRequest(string InstanceId, string? OfferKey);
+
+public static class PipeNames
+{
+    public const string Service = "TreiberWaechter.Dienst";
+}

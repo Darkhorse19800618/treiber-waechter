@@ -1,0 +1,95 @@
+using System.Management;
+using TreiberWaechter.Core;
+
+namespace TreiberWaechter.Windows;
+
+/// <summary>
+/// Liest Geräte und Treiber über WMI (Win32_PnPEntity und Win32_PnPSignedDriver).
+/// Erfasst auch Geräte ohne Treiber und angeschlossene Peripherie (USB, Bluetooth, Drucker).
+/// </summary>
+public sealed class WmiDeviceInventory : IDeviceInventory
+{
+    // Rein virtuelle Geräte, für die es keine Herstellertreiber gibt.
+    private static readonly string[] IgnoredPrefixes = ["ROOT\\", "SWD\\", "HTREE\\", "STORAGE\\VOLUME", "ACPI_HAL\\", "UMB\\"];
+    private static readonly HashSet<string> IgnoredClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SoftwareDevice", "SoftwareComponent", "Volume", "VolumeSnapshot", "LegacyDriver", "Computer",
+    };
+
+    public Task<IReadOnlyList<DeviceInfo>> GetDevicesAsync(CancellationToken ct) =>
+        Task.Run<IReadOnlyList<DeviceInfo>>(() => Read(ct), ct);
+
+    private static List<DeviceInfo> Read(CancellationToken ct)
+    {
+        var drivers = new Dictionary<string, InstalledDriver>(StringComparer.OrdinalIgnoreCase);
+        using (var searcher = new ManagementObjectSearcher(
+                   "SELECT DeviceID, DriverVersion, DriverDate, DriverProviderName, InfName, IsSigned, HardWareID FROM Win32_PnPSignedDriver"))
+        {
+            foreach (var mo in searcher.Get().Cast<ManagementObject>())
+            {
+                using (mo)
+                {
+                    var id = mo["DeviceID"] as string;
+                    var inf = mo["InfName"] as string;
+                    if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(inf)) continue;
+                    drivers[id] = new InstalledDriver
+                    {
+                        Version = mo["DriverVersion"] as string,
+                        Date = ParseCimDate(mo["DriverDate"] as string),
+                        Provider = mo["DriverProviderName"] as string,
+                        InfName = inf,
+                        IsSigned = mo["IsSigned"] as bool? ?? false,
+                        MatchedHardwareId = mo["HardWareID"] as string,
+                    };
+                }
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var result = new List<DeviceInfo>();
+        using var entities = new ManagementObjectSearcher(
+            "SELECT DeviceID, Name, PNPClass, Manufacturer, HardwareID, CompatibleID, ConfigManagerErrorCode, Present FROM Win32_PnPEntity");
+        foreach (var mo in entities.Get().Cast<ManagementObject>())
+        {
+            using (mo)
+            {
+                var id = mo["DeviceID"] as string;
+                if (string.IsNullOrEmpty(id)) continue;
+                if (mo["Present"] is false) continue;
+                if (IgnoredPrefixes.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase))) continue;
+                var cls = mo["PNPClass"] as string ?? "";
+                if (IgnoredClasses.Contains(cls)) continue;
+
+                var hardwareIds = mo["HardwareID"] as string[] ?? [];
+                if (hardwareIds.Length == 0) continue; // Ohne Hardware-ID lässt sich kein Treiber zuordnen.
+
+                drivers.TryGetValue(id, out var driver);
+                result.Add(new DeviceInfo
+                {
+                    InstanceId = id,
+                    Name = mo["Name"] as string ?? id,
+                    DeviceClass = cls,
+                    Manufacturer = mo["Manufacturer"] as string,
+                    HardwareIds = hardwareIds,
+                    CompatibleIds = mo["CompatibleID"] as string[] ?? [],
+                    ProblemCode = Convert.ToInt32(mo["ConfigManagerErrorCode"] ?? 0),
+                    Driver = driver,
+                });
+            }
+        }
+        return result;
+    }
+
+    private static DateTime? ParseCimDate(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        try
+        {
+            return ManagementDateTimeConverter.ToDateTime(value).Date;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+}

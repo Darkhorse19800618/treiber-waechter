@@ -1,0 +1,639 @@
+namespace TreiberWaechter.Core;
+
+/// <summary>
+/// Der Kern des Programms. Ein Durchlauf folgt immer derselben Kette (Lastenheft Abschnitt 4):
+/// erkennen, suchen, prüfen, sichern, installieren, kontrollieren.
+/// Schlägt ein Schritt fehl, bleibt der alte Treiber aktiv oder wird zurückgeholt.
+/// </summary>
+public sealed class UpdateEngine
+{
+    public const int MaxAttemptsPerOffer = 3;
+    public const int BackupsKeptPerDevice = 3;
+
+    private readonly IDeviceInventory _inventory;
+    private readonly IReadOnlyList<IDriverSource> _sources;
+    private readonly IDriverBackup _backup;
+    private readonly ISystemConditions _conditions;
+    private readonly JsonFileStore<Settings> _settings;
+    private readonly JsonFileStore<EngineState> _state;
+    private readonly HistoryStore _history;
+    private readonly TimeProvider _time;
+    private readonly TimeSpan _verifyDelay;
+    private readonly Action<string> _log;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    private volatile StatusDto _status = new();
+    private volatile string? _activity;
+
+    public UpdateEngine(
+        IDeviceInventory inventory,
+        IEnumerable<IDriverSource> sources,
+        IDriverBackup backup,
+        ISystemConditions conditions,
+        JsonFileStore<Settings> settings,
+        JsonFileStore<EngineState> state,
+        HistoryStore history,
+        TimeProvider? time = null,
+        TimeSpan? verifyDelay = null,
+        Action<string>? log = null)
+    {
+        _inventory = inventory;
+        _sources = sources.OrderBy(s => s.Rank).ToList();
+        _backup = backup;
+        _conditions = conditions;
+        _settings = settings;
+        _state = state;
+        _history = history;
+        _time = time ?? TimeProvider.System;
+        _verifyDelay = verifyDelay ?? TimeSpan.FromSeconds(20);
+        _log = log ?? (_ => { });
+    }
+
+    /// <summary>Testlauf: zeigt, was passieren würde, installiert aber nichts und ändert keinen Zustand.</summary>
+    public bool DryRun { get; init; }
+
+    public Settings Settings => _settings.Load().Normalized();
+    public EngineState State => _state.Load();
+    public HistoryStore History => _history;
+
+    public StatusDto Status => _status with
+    {
+        IsBusy = _gate.CurrentCount == 0,
+        Activity = _activity,
+        LastCheckUtc = State.LastCheckUtc,
+        LastCheckResult = State.LastCheckResult,
+        NextCheckUtc = NextCheckUtc(),
+        PendingReboots = State.PendingVerifications.Count,
+    };
+
+    public DateTime NextCheckUtc() =>
+        (State.LastCheckUtc ?? DateTime.MinValue).AddHours(Settings.CheckIntervalHours);
+
+    public bool IsCheckDue() => _time.GetUtcNow().UtcDateTime >= NextCheckUtc();
+
+    public void SaveSettings(Settings settings) => _settings.Save(settings.Normalized());
+
+    /// <summary>Ein kompletter Prüf- und Installationsdurchlauf.</summary>
+    public async Task<string> RunCycleAsync(bool manual, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            return await RunCycleCoreAsync(manual, ct);
+        }
+        finally
+        {
+            _activity = null;
+            _gate.Release();
+        }
+    }
+
+    private async Task<string> RunCycleCoreAsync(bool manual, CancellationToken ct)
+    {
+        var settings = Settings;
+        var snapshot = _conditions.Read();
+        var (canSearch, whyNot) = ConditionsGuard.CanSearch(snapshot, settings);
+        if (!canSearch)
+        {
+            // Ohne Netz oder bei Akkumangel still warten (Lastenheft Abschnitt 3); kein Eintrag als Fehler.
+            _log($"Prüfung verschoben: {whyNot}");
+            return Finish($"Verschoben: {whyNot}", markChecked: false);
+        }
+
+        Activity("Geräte werden erkannt …");
+        var devices = await _inventory.GetDevicesAsync(ct);
+
+        var offers = new List<DriverOffer>();
+        foreach (var source in _sources)
+        {
+            Activity($"Suche bei {source.DisplayName} …");
+            try
+            {
+                offers.AddRange(await source.SearchAsync(devices, ct));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log($"Quelle {source.DisplayName} fehlgeschlagen: {ex.Message}");
+                _history.Add(new HistoryEntry
+                {
+                    Kind = HistoryKind.Hinweis,
+                    Source = source.DisplayName,
+                    Message = $"Suche bei {source.DisplayName} nicht möglich: {ex.Message}",
+                });
+            }
+        }
+
+        var state = State;
+        var approved = state.ApprovedOffers.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var now = _time.GetUtcNow().UtcDateTime;
+        var plan = new List<(DeviceInfo Device, DriverOffer Offer, UpdateDecision Decision)>();
+        var dtos = new List<DeviceStatusDto>();
+
+        foreach (var device in devices.OrderBy(d => d.DeviceClass).ThenBy(d => d.Name))
+        {
+            var offer = UpdatePlanner.PickBest(device, offers.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)), RankOf);
+            var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved);
+            if (offer is not null && decision is not null) plan.Add((device, offer, decision));
+            dtos.Add(ToDto(device, offer, decision, settings));
+        }
+
+        _status = _status with { Devices = dtos };
+
+        var installed = 0;
+        var failed = 0;
+        var waiting = 0;
+        var restorePointDone = false;
+
+        if (DryRun)
+        {
+            foreach (var (device, offer, decision) in plan.Where(p => p.Decision.Kind != DecisionKind.Uebersprungen))
+                _log($"[Testlauf] {device.Name}: {device.Driver?.Version ?? "kein Treiber"} -> {offer.DriverVersion} ({offer.Title}): {decision.Kind}, {decision.Reason}");
+            return $"Testlauf: {plan.Count(p => p.Decision.Kind != DecisionKind.Uebersprungen)} Updates gefunden, nichts installiert.";
+        }
+
+        foreach (var (device, offer, decision) in plan)
+        {
+            ct.ThrowIfCancellationRequested();
+            switch (decision.Kind)
+            {
+                case DecisionKind.Zurueckgehalten:
+                case DecisionKind.FreigabeNoetig:
+                case DecisionKind.NurMelden:
+                    waiting++;
+                    Announce(device, offer, decision);
+                    continue;
+                case DecisionKind.Installieren:
+                    break;
+                default:
+                    continue;
+            }
+
+            if (State.FailedAttempts.GetValueOrDefault(offer.Key) >= MaxAttemptsPerOffer)
+                continue;
+            // Schon installiert, wartet nur noch auf den Neustart.
+            if (State.PendingVerifications.Any(p => p.OfferKey == offer.Key && Same(p.InstanceId, device.InstanceId)))
+                continue;
+
+            var (canInstall, reason) = ConditionsGuard.CanInstall(_conditions.Read(), settings);
+            if (!canInstall)
+            {
+                _log($"Installation verschoben: {reason}");
+                waiting++;
+                continue;
+            }
+
+            if (settings.RequireRestorePoint && !restorePointDone)
+            {
+                Activity("Wiederherstellungspunkt wird angelegt …");
+                var (ok, message) = await _backup.EnsureRestorePointAsync("Treiber-Wächter: vor Treiber-Update", ct);
+                if (!ok)
+                {
+                    _history.Add(new HistoryEntry
+                    {
+                        Kind = HistoryKind.Fehlgeschlagen,
+                        Message = $"Keine Installation, weil kein Wiederherstellungspunkt angelegt werden konnte: {message}",
+                    });
+                    return Finish("Kein Wiederherstellungspunkt möglich, Installation abgebrochen.", markChecked: true);
+                }
+                restorePointDone = true;
+            }
+
+            var source = _sources.First(s => s.Id == offer.SourceId);
+            if (await InstallOneAsync(device, offer, source, ct)) installed++;
+            else failed++;
+        }
+
+        var summary = (installed, failed, waiting) switch
+        {
+            (0, 0, 0) => "Alle Treiber sind aktuell.",
+            _ => string.Join(", ", new[]
+            {
+                installed > 0 ? $"{installed} installiert" : null,
+                failed > 0 ? $"{failed} fehlgeschlagen" : null,
+                waiting > 0 ? $"{waiting} wartend" : null,
+            }.Where(s => s is not null)) + ".",
+        };
+
+        if (installed > 0 || failed > 0) await RefreshDevicesAsync(ct);
+        return Finish(summary, markChecked: true);
+    }
+
+    private async Task<bool> InstallOneAsync(DeviceInfo device, DriverOffer offer, IDriverSource source, CancellationToken ct)
+    {
+        var oldVersion = device.Driver?.Version;
+        Activity($"Sichere Treiber für {device.Name} …");
+
+        BackupRecord? backup = null;
+        if (device.Driver is not null)
+        {
+            backup = await _backup.BackupAsync(device, ct);
+            if (backup is null)
+            {
+                RecordFailure(offer);
+                _history.Add(Entry(HistoryKind.Fehlgeschlagen, device, offer,
+                    "Der bisherige Treiber konnte nicht gesichert werden. Ohne Sicherung wird nichts installiert."));
+                return false;
+            }
+        }
+
+        Activity($"Installiere {offer.Title} …");
+        _log($"Installiere {offer.Title} für {device.Name} ({oldVersion} -> {offer.DriverVersion})");
+        InstallOutcome outcome;
+        try
+        {
+            outcome = await source.InstallAsync(offer, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            outcome = new InstallOutcome(InstallResult.Fehlgeschlagen, ex.Message);
+        }
+
+        // Angebot gilt als erledigt, Freigabe wird verbraucht.
+        _state.Update(s => s with { ApprovedOffers = s.ApprovedOffers.Where(k => k != offer.Key).ToList() });
+
+        if (outcome.Result == InstallResult.Fehlgeschlagen)
+        {
+            RecordFailure(offer);
+            _history.Add(Entry(HistoryKind.Fehlgeschlagen, device, offer, $"Installation fehlgeschlagen: {outcome.Message} Der bisherige Treiber bleibt aktiv."));
+            // Auch nach einem Fehlschlag sicherstellen, dass das Gerät noch läuft.
+            var now = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, device.InstanceId));
+            if (backup is not null && !device.HasProblem && now is { HasProblem: true })
+            {
+                var (ok, message) = await _backup.RestoreAsync(backup, ct);
+                _history.Add(Entry(ok ? HistoryKind.Zurueckgesetzt : HistoryKind.Fehlgeschlagen, device, offer, ok
+                    ? "Das Gerät lief nach dem Fehlschlag nicht mehr; der vorherige Treiber wurde wiederhergestellt."
+                    : $"Das Gerät läuft nach dem Fehlschlag nicht mehr und das Zurücksetzen schlug fehl: {message}"));
+            }
+            DeleteUnusedBackup(backup);
+            return false;
+        }
+
+        var after = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, device.InstanceId));
+        if (backup is not null)
+        {
+            backup = backup with
+            {
+                ReplacedByOfferKey = offer.Key,
+                ReplacedByVersion = offer.DriverVersion,
+                ReplacedByInfName = after?.Driver?.InfName,
+            };
+            AddBackup(backup);
+        }
+
+        var pending = Pending(device, offer, backup);
+        if (outcome.Result == InstallResult.NeustartNoetig)
+        {
+            _state.Update(s => s with { PendingVerifications = [.. s.PendingVerifications, pending] });
+            _history.Add(Entry(HistoryKind.NeustartNoetig, device, offer,
+                "Installiert. Wirksam nach dem nächsten Neustart; danach wird das Gerät geprüft. Der Neustart wird nicht erzwungen."));
+            return true;
+        }
+
+        Activity($"Prüfe {device.Name} …");
+        await Task.Delay(_verifyDelay, _time, ct);
+        return await VerifyAsync(pending, ct);
+    }
+
+    /// <summary>
+    /// Erfolgskontrolle (F09): Läuft das Gerät nach der Installation nicht mehr, wird automatisch zurückgesetzt.
+    /// </summary>
+    private async Task<bool> VerifyAsync(PendingVerification pending, CancellationToken ct)
+    {
+        var device = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, pending.InstanceId));
+        if (device is null)
+        {
+            _history.Add(new HistoryEntry
+            {
+                Kind = HistoryKind.Hinweis,
+                DeviceName = pending.DeviceName,
+                InstanceId = pending.InstanceId,
+                NewVersion = pending.NewVersion,
+                Message = "Das Gerät ist gerade nicht angeschlossen und konnte nicht geprüft werden.",
+            });
+            return true;
+        }
+
+        var broken = pending.WasWorkingBefore && device.HasProblem;
+        var unsigned = device.Driver is { IsSigned: false };
+        if (!broken && !unsigned)
+        {
+            _history.Add(new HistoryEntry
+            {
+                Kind = HistoryKind.Installiert,
+                DeviceName = device.Name,
+                InstanceId = device.InstanceId,
+                OldVersion = pending.OldVersion,
+                NewVersion = device.Driver?.Version ?? pending.NewVersion,
+                Source = SourceName(pending.OfferKey),
+                Message = "Treiber installiert, Gerät arbeitet normal.",
+            });
+            ResetFailures(pending.OfferKey);
+            return true;
+        }
+
+        var why = broken
+            ? $"Das Gerät meldet nach dem Update einen Fehler (Code {device.ProblemCode})."
+            : "Der installierte Treiber ist nicht gültig signiert.";
+        var backup = State.Backups.FirstOrDefault(b => b.BackupId == pending.BackupId);
+        ExcludeOffer(device, pending.OfferKey, pending.NewVersion, why);
+
+        if (backup is null)
+        {
+            _history.Add(new HistoryEntry
+            {
+                Kind = HistoryKind.Fehlgeschlagen,
+                DeviceName = device.Name,
+                InstanceId = device.InstanceId,
+                NewVersion = pending.NewVersion,
+                Message = why + " Es gibt keine Sicherung, bitte im Geräte-Manager prüfen.",
+            });
+            return false;
+        }
+
+        Activity($"Setze {device.Name} zurück …");
+        var (ok, message) = await _backup.RestoreAsync(backup, ct);
+        if (ok && backup.ReplacedByInfName is { } newInf && !Same(newInf, Path.GetFileName(backup.InfPath)))
+            _backup.TryRemovePackage(newInf);
+
+        _history.Add(new HistoryEntry
+        {
+            Kind = ok ? HistoryKind.Zurueckgesetzt : HistoryKind.Fehlgeschlagen,
+            DeviceName = device.Name,
+            InstanceId = device.InstanceId,
+            OldVersion = pending.NewVersion,
+            NewVersion = backup.Version,
+            Message = ok
+                ? why + " Der vorherige Treiber wurde automatisch wiederhergestellt; diese Version wird nicht erneut installiert."
+                : why + $" Zurücksetzen fehlgeschlagen: {message}",
+        });
+        return false;
+    }
+
+    /// <summary>Holt nach einem Neustart die ausstehenden Kontrollen nach.</summary>
+    public async Task VerifyPendingAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var pending = State.PendingVerifications;
+            if (pending.Count == 0) return;
+            if (!WasRebootedSince(pending.Min(p => p.InstalledAt))) return;
+
+            foreach (var p in pending)
+            {
+                await VerifyAsync(p, ct);
+                _state.Update(s => s with { PendingVerifications = s.PendingVerifications.Where(x => x != p).ToList() });
+            }
+            await RefreshDevicesAsync(ct);
+        }
+        finally
+        {
+            _activity = null;
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Wird vom Dienst gesetzt: Zeitpunkt des letzten Systemstarts.</summary>
+    public Func<DateTime>? BootTimeUtc { get; set; }
+
+    private bool WasRebootedSince(DateTime utc) => BootTimeUtc is null || BootTimeUtc() > utc;
+
+    /// <summary>Manueller Rollback per Klick (F10).</summary>
+    public async Task<(bool Ok, string Message)> RollbackAsync(string backupId, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var backup = State.Backups.FirstOrDefault(b => b.BackupId == backupId);
+            if (backup is null) return (false, "Diese Sicherung gibt es nicht mehr.");
+
+            Activity($"Setze {backup.DeviceName} zurück …");
+            var devices = await _inventory.GetDevicesAsync(ct);
+            var current = devices.FirstOrDefault(d => Same(d.InstanceId, backup.InstanceId));
+            var (ok, message) = await _backup.RestoreAsync(backup, ct);
+            if (ok)
+            {
+                if (backup.ReplacedByOfferKey is { } key && current is not null)
+                    ExcludeOffer(current, key, backup.ReplacedByVersion, "Vom Nutzer zurückgesetzt.");
+                if (backup.ReplacedByInfName is { } newInf && !Same(newInf, Path.GetFileName(backup.InfPath)))
+                    _backup.TryRemovePackage(newInf);
+            }
+
+            _history.Add(new HistoryEntry
+            {
+                Kind = ok ? HistoryKind.Zurueckgesetzt : HistoryKind.Fehlgeschlagen,
+                DeviceName = backup.DeviceName,
+                InstanceId = backup.InstanceId,
+                OldVersion = current?.Driver?.Version,
+                NewVersion = backup.Version,
+                Message = ok ? "Vom Nutzer auf die gesicherte Version zurückgesetzt." : $"Zurücksetzen fehlgeschlagen: {message}",
+            });
+            await RefreshDevicesAsync(ct);
+            return ok ? (true, $"{backup.DeviceName} wurde zurückgesetzt.") : (false, message);
+        }
+        finally
+        {
+            _activity = null;
+            _gate.Release();
+        }
+    }
+
+    public void Approve(string offerKey) =>
+        _state.Update(s => s with
+        {
+            ApprovedOffers = s.ApprovedOffers.Contains(offerKey) ? s.ApprovedOffers : [.. s.ApprovedOffers, offerKey],
+            FailedAttempts = s.FailedAttempts.Where(kv => kv.Key != offerKey).ToDictionary(),
+        });
+
+    public void Exclude(string instanceId, string? offerKey)
+    {
+        var dto = _status.Devices.FirstOrDefault(d => Same(d.InstanceId, instanceId));
+        var settings = Settings;
+        if (settings.Exclusions.Any(e => Same(e.InstanceId, instanceId) && e.OfferKey == offerKey)) return;
+        SaveSettings(settings with
+        {
+            Exclusions =
+            [
+                .. settings.Exclusions,
+                new Exclusion
+                {
+                    InstanceId = instanceId,
+                    DeviceName = dto?.Name ?? instanceId,
+                    OfferKey = offerKey,
+                    Version = offerKey is null ? null : dto?.OfferVersion,
+                    Reason = "Vom Nutzer ausgeschlossen.",
+                    CreatedAt = _time.GetUtcNow().UtcDateTime,
+                },
+            ],
+        });
+        RecomputeStates();
+    }
+
+    public void RemoveExclusion(string instanceId, string? offerKey)
+    {
+        var settings = Settings;
+        SaveSettings(settings with
+        {
+            Exclusions = settings.Exclusions.Where(e => !(Same(e.InstanceId, instanceId) && e.OfferKey == offerKey)).ToList(),
+        });
+        RecomputeStates();
+    }
+
+    /// <summary>Liest die Geräte neu ein, ohne online zu suchen (z. B. beim Start des Dienstes).</summary>
+    public async Task RefreshDevicesAsync(CancellationToken ct)
+    {
+        var devices = await _inventory.GetDevicesAsync(ct);
+        var settings = Settings;
+        var previous = _status.Devices.ToDictionary(d => d.InstanceId, StringComparer.OrdinalIgnoreCase);
+        var dtos = devices.OrderBy(d => d.DeviceClass).ThenBy(d => d.Name).Select(d =>
+        {
+            var dto = ToDto(d, null, null, settings);
+            // Bekannte Angebote behalten, solange der Treiber sich nicht geändert hat.
+            if (previous.TryGetValue(d.InstanceId, out var old) && old.OfferKey is not null && old.Version == dto.Version && dto.State == DeviceState.Aktuell)
+                dto = dto with { State = old.State, OfferKey = old.OfferKey, OfferTitle = old.OfferTitle, OfferVersion = old.OfferVersion, OfferDate = old.OfferDate, Note = old.Note };
+            return dto;
+        }).ToList();
+        _status = _status with { Devices = dtos };
+    }
+
+    private void RecomputeStates()
+    {
+        var settings = Settings;
+        _status = _status with
+        {
+            Devices = _status.Devices.Select(d => settings.IsDeviceExcluded(d.InstanceId)
+                ? d with { State = DeviceState.Ausgeschlossen }
+                : d.State == DeviceState.Ausgeschlossen ? d with { State = DeviceState.Aktuell } : d).ToList(),
+        };
+    }
+
+    private void Announce(DeviceInfo device, DriverOffer offer, UpdateDecision decision)
+    {
+        if (State.AnnouncedOffers.Contains(offer.Key)) return;
+        _history.Add(Entry(decision.Kind == DecisionKind.Zurueckgehalten ? HistoryKind.Zurueckgehalten : HistoryKind.Gefunden,
+            device, offer, $"Neuer Treiber gefunden. {decision.Reason}"));
+        _state.Update(s => s with { AnnouncedOffers = [.. s.AnnouncedOffers.TakeLast(499), offer.Key] });
+    }
+
+    private void ExcludeOffer(DeviceInfo device, string offerKey, string? version, string reason)
+    {
+        var settings = Settings;
+        if (settings.Exclusions.Any(e => Same(e.InstanceId, device.InstanceId) && e.OfferKey == offerKey)) return;
+        SaveSettings(settings with
+        {
+            Exclusions =
+            [
+                .. settings.Exclusions,
+                new Exclusion
+                {
+                    InstanceId = device.InstanceId,
+                    DeviceName = device.Name,
+                    OfferKey = offerKey,
+                    Version = version,
+                    Reason = reason,
+                    CreatedAt = _time.GetUtcNow().UtcDateTime,
+                },
+            ],
+        });
+    }
+
+    private void AddBackup(BackupRecord backup)
+    {
+        var removed = new List<BackupRecord>();
+        _state.Update(s =>
+        {
+            var forDevice = s.Backups.Where(b => Same(b.InstanceId, backup.InstanceId)).OrderByDescending(b => b.CreatedAt).ToList();
+            var tooOld = forDevice.Skip(BackupsKeptPerDevice - 1).ToHashSet();
+            removed.AddRange(tooOld);
+            return s with { Backups = [.. s.Backups.Where(b => !tooOld.Contains(b)), backup] };
+        });
+        foreach (var b in removed)
+        {
+            try { _backup.Delete(b); } catch (Exception ex) { _log($"Alte Sicherung nicht gelöscht: {ex.Message}"); }
+        }
+    }
+
+    private void DeleteUnusedBackup(BackupRecord? backup)
+    {
+        if (backup is null) return;
+        try { _backup.Delete(backup); } catch (Exception ex) { _log($"Sicherung nicht gelöscht: {ex.Message}"); }
+    }
+
+    private void RecordFailure(DriverOffer offer) =>
+        _state.Update(s =>
+        {
+            var failures = new Dictionary<string, int>(s.FailedAttempts) { [offer.Key] = s.FailedAttempts.GetValueOrDefault(offer.Key) + 1 };
+            return s with { FailedAttempts = failures };
+        });
+
+    private void ResetFailures(string offerKey) =>
+        _state.Update(s => s with { FailedAttempts = s.FailedAttempts.Where(kv => kv.Key != offerKey).ToDictionary() });
+
+    private string Finish(string result, bool markChecked)
+    {
+        _state.Update(s => s with
+        {
+            LastCheckUtc = markChecked ? _time.GetUtcNow().UtcDateTime : s.LastCheckUtc,
+            LastCheckResult = result,
+        });
+        _log(result);
+        return result;
+    }
+
+    private PendingVerification Pending(DeviceInfo device, DriverOffer offer, BackupRecord? backup) => new()
+    {
+        InstanceId = device.InstanceId,
+        DeviceName = device.Name,
+        OfferKey = offer.Key,
+        NewVersion = offer.DriverVersion,
+        OldVersion = device.Driver?.Version,
+        BackupId = backup?.BackupId,
+        WasWorkingBefore = !device.HasProblem,
+        InstalledAt = _time.GetUtcNow().UtcDateTime,
+    };
+
+    private DeviceStatusDto ToDto(DeviceInfo d, DriverOffer? offer, UpdateDecision? decision, Settings settings) => new()
+    {
+        InstanceId = d.InstanceId,
+        Name = d.Name,
+        DeviceClass = d.DeviceClass,
+        Manufacturer = d.Manufacturer,
+        Version = d.Driver?.Version,
+        DriverDate = d.Driver?.Date,
+        Provider = d.Driver?.Provider,
+        State = UpdatePlanner.StateFor(d, decision?.Kind == DecisionKind.Uebersprungen ? null : decision, settings),
+        OfferKey = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Key,
+        OfferTitle = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Title,
+        OfferVersion = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.DriverVersion,
+        OfferDate = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.DriverDate,
+        Note = decision?.Kind == DecisionKind.Uebersprungen ? null : decision?.Reason,
+    };
+
+    private HistoryEntry Entry(HistoryKind kind, DeviceInfo device, DriverOffer offer, string message) => new()
+    {
+        Time = _time.GetUtcNow().UtcDateTime,
+        Kind = kind,
+        DeviceName = device.Name,
+        InstanceId = device.InstanceId,
+        OldVersion = device.Driver?.Version,
+        NewVersion = offer.DriverVersion,
+        Source = SourceName(offer.Key),
+        Message = message,
+    };
+
+    private string? SourceName(string offerKey)
+    {
+        var id = offerKey.Split(':', 2)[0];
+        return _sources.FirstOrDefault(s => s.Id == id)?.DisplayName ?? id;
+    }
+
+    private int RankOf(string sourceId) => _sources.FirstOrDefault(s => s.Id == sourceId)?.Rank ?? int.MaxValue;
+
+    private void Activity(string text)
+    {
+        _activity = text;
+        _log(text);
+    }
+
+    private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+}

@@ -1,0 +1,166 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace TreiberWaechter.Core;
+
+public static class Json
+{
+    public static readonly JsonSerializerOptions Options = Create(indented: true);
+    public static readonly JsonSerializerOptions Compact = Create(indented: false);
+
+    private static JsonSerializerOptions Create(bool indented)
+    {
+        var o = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = indented };
+        o.Converters.Add(new JsonStringEnumConverter());
+        return o;
+    }
+}
+
+public static class AtomicFile
+{
+    /// <summary>
+    /// Schreibt erst in eine temporäre Datei und ersetzt dann das Original.
+    /// Ein Stromausfall hinterlässt so nie eine halb geschriebene Datei (N05).
+    /// </summary>
+    public static void WriteAllText(string path, string content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var temp = path + ".tmp";
+        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+        {
+            writer.Write(content);
+            writer.Flush();
+            stream.Flush(flushToDisk: true);
+        }
+        File.Move(temp, path, overwrite: true);
+    }
+
+    public static T? ReadJson<T>(string path) where T : class
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json.Options);
+        }
+        catch (JsonException)
+        {
+            // Beschädigte Datei beiseitelegen statt abzustürzen.
+            File.Move(path, path + $".defekt-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true);
+            return null;
+        }
+    }
+
+    public static void WriteJson<T>(string path, T value) =>
+        WriteAllText(path, JsonSerializer.Serialize(value, Json.Options));
+}
+
+public enum HistoryKind
+{
+    Gefunden,
+    Installiert,
+    NeustartNoetig,
+    Fehlgeschlagen,
+    Zurueckgesetzt,
+    Abgelehnt,
+    Zurueckgehalten,
+    Hinweis,
+}
+
+/// <summary>Ein Eintrag im Verlauf (F16, N12).</summary>
+public sealed record HistoryEntry
+{
+    public DateTime Time { get; init; } = DateTime.UtcNow;
+    public HistoryKind Kind { get; init; }
+    public string DeviceName { get; init; } = "";
+    public string? InstanceId { get; init; }
+    public string? OldVersion { get; init; }
+    public string? NewVersion { get; init; }
+    public string? Source { get; init; }
+    public string Message { get; init; } = "";
+}
+
+/// <summary>Verlauf als JSON-Lines-Datei: jede Zeile ein Eintrag, nur anhängen.</summary>
+public sealed class HistoryStore(string path)
+{
+    private readonly Lock _gate = new();
+
+    public string Path => path;
+
+    public void Add(HistoryEntry entry)
+    {
+        lock (_gate)
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
+            using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false));
+            writer.WriteLine(JsonSerializer.Serialize(entry, Json.Compact));
+            writer.Flush();
+            stream.Flush(flushToDisk: true);
+        }
+    }
+
+    /// <summary>Die neuesten Einträge zuerst.</summary>
+    public IReadOnlyList<HistoryEntry> ReadLatest(int max)
+    {
+        lock (_gate)
+        {
+            if (!File.Exists(path)) return [];
+            var result = new List<HistoryEntry>();
+            foreach (var line in File.ReadLines(path))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                try
+                {
+                    if (JsonSerializer.Deserialize<HistoryEntry>(line, Json.Compact) is { } e) result.Add(e);
+                }
+                catch (JsonException)
+                {
+                    // Eine abgeschnittene letzte Zeile (Stromausfall) wird übersprungen.
+                }
+            }
+            result.Reverse();
+            return result.Take(max).ToList();
+        }
+    }
+
+    public static string ToCsv(IEnumerable<HistoryEntry> entries)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("Zeit;Art;Gerät;Alte Version;Neue Version;Quelle;Meldung");
+        foreach (var e in entries)
+        {
+            sb.AppendLine(string.Join(';',
+                e.Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                e.Kind,
+                Csv(e.DeviceName), Csv(e.OldVersion), Csv(e.NewVersion), Csv(e.Source), Csv(e.Message)));
+        }
+        return sb.ToString();
+    }
+
+    private static string Csv(string? value)
+    {
+        value ??= "";
+        // Schutz vor Formel-Ausführung beim Öffnen in Excel.
+        if (value.Length > 0 && "=+-@".Contains(value[0])) value = "'" + value;
+        return value.Contains(';') || value.Contains('"') || value.Contains('\n')
+            ? "\"" + value.Replace("\"", "\"\"") + "\""
+            : value;
+    }
+}
+
+/// <summary>Laufzeitzustand des Dienstes, der Neustarts übersteht.</summary>
+public sealed record EngineState
+{
+    public DateTime? LastCheckUtc { get; init; }
+    public string? LastCheckResult { get; init; }
+    public List<BackupRecord> Backups { get; init; } = [];
+    public List<PendingVerification> PendingVerifications { get; init; } = [];
+    /// <summary>Vom Nutzer freigegebene Angebote (Quelle:ID).</summary>
+    public List<string> ApprovedOffers { get; init; } = [];
+    /// <summary>Bereits im Verlauf als „gefunden“ gemeldete Angebote, damit nichts doppelt gemeldet wird.</summary>
+    public List<string> AnnouncedOffers { get; init; } = [];
+    /// <summary>Zahl der fehlgeschlagenen Installationen je Angebot. Ab 3 Versuchen wird nicht mehr versucht.</summary>
+    public Dictionary<string, int> FailedAttempts { get; init; } = [];
+}

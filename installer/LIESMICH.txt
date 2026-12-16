@@ -1,0 +1,47 @@
+Treiber-Wächter 0.1.0 – erste Testversion
+==========================================
+
+Was das Programm tut
+--------------------
+Treiber-Wächter hält die Gerätetreiber deines PCs im Hintergrund aktuell, auch für
+Drucker, Webcams, Gamepads und andere angeschlossene Geräte. Es sucht nur bei
+offiziellen Quellen (in dieser Version: Windows Update / Microsoft Update Catalog),
+wartet bei neuen Treibern 7 Tage, sichert vor jeder Installation den alten Treiber
+und einen Wiederherstellungspunkt und setzt automatisch zurück, wenn ein Gerät
+nach dem Update nicht mehr läuft.
+
+Zuerst ausprobieren, ohne etwas zu verändern
+--------------------------------------------
+1. ZIP-Datei entpacken (Rechtsklick > "Alle extrahieren").
+2. "Testlauf.cmd" doppelklicken und die Administrator-Abfrage bestätigen.
+3. Ein Fenster listet alle erkannten Geräte und zeigt, welche Treiber-Updates
+   gefunden wurden und was das Programm damit tun würde. Es wird NICHTS installiert.
+
+Installieren
+------------
+1. "Installieren.cmd" doppelklicken und die Administrator-Abfrage bestätigen.
+2. Das Programm wird nach "C:\Program Files\TreiberWaechter" kopiert, der
+   Hintergrunddienst eingerichtet und der Computerschutz für Laufwerk C:
+   eingeschaltet (nötig für Wiederherstellungspunkte).
+3. Unten rechts im Infobereich erscheint ein Schild-Symbol. Doppelklick öffnet
+   die Übersicht. "Jetzt prüfen" startet die Suche sofort.
+
+Hinweis: Weil diese Testversion noch nicht digital signiert ist, kann Windows
+SmartScreen beim Start warnen ("Der Computer wurde durch Windows geschützt").
+Dann auf "Weitere Informationen" und "Trotzdem ausführen" klicken.
+
+Wenn ein Treiber Probleme macht
+-------------------------------
+Reiter "Sicherungen": Gerät auswählen, "Auf diese Version zurücksetzen".
+Die neuere Version wird danach nicht wieder automatisch installiert.
+Notfalls: Windows-Suche "Wiederherstellungspunkt erstellen" > "Systemwiederherstellung".
+
+Entfernen
+---------
+"Deinstallieren.cmd" oder Windows-Einstellungen > Apps > "Treiber-Wächter".
+Installierte Treiber bleiben erhalten.
+
+Wo liegen die Daten?
+--------------------
+C:\ProgramData\TreiberWaechter (Einstellungen, Verlauf, Treibersicherungen).
+Meldungen des Dienstes: Ereignisanzeige > Windows-Protokolle > Anwendung, Quelle "TreiberWaechter".
