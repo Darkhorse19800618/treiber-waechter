@@ -57,8 +57,13 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
 
     public async Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct)
     {
-        if (!IsConfigured) return [];
+        if (!IsConfigured)
+        {
+            _log?.Invoke("Herstellerliste: ausgeschaltet, weil in dieser Version noch kein Schlüssel eingebaut ist.");
+            return [];
+        }
         _catalog = await LoadCatalogAsync(ct);
+        _log?.Invoke($"Herstellerliste geladen und Signatur geprüft (erstellt {_catalog.CreatedUtc:dd.MM.yyyy HH:mm} UTC, gültig bis {_catalog.ExpiresUtc:dd.MM.yyyy}).");
         var offers = CatalogRules.ToOffers(SourceId, _catalog, devices, Environment.OSVersion.Version.Build, _log);
         _log?.Invoke($"Herstellerliste: {_catalog.Entries.Count} Einträge, {offers.Count} passend zu Geräten dieses PCs.");
         return offers;

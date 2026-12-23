@@ -34,8 +34,7 @@ internal static class DryRun
             }
 
             Console.WriteLine();
-            Console.WriteLine(CatalogConfig.Url.Length == 0 ? "Herstellerliste ist noch nicht eingerichtet." : "Lade Herstellerliste …");
-            Console.WriteLine("Suche bei Windows Update, das kann einige Minuten dauern …");
+                        Console.WriteLine("Suche bei Windows Update, das kann einige Minuten dauern …");
             var engine = new UpdateEngine(
                 inventory,
                 [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, Path.Combine(temp, "Hersteller"), Console.WriteLine),

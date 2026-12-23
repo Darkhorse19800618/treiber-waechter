@@ -113,7 +113,7 @@ public sealed class UpdateEngine
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _log($"Quelle {source.DisplayName} fehlgeschlagen: {ex.Message}");
+                _log($"{source.DisplayName}: FEHLER, {ex.Message}");
                 _history.Add(new HistoryEntry
                 {
                     Kind = HistoryKind.Hinweis,
