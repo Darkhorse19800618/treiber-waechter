@@ -9,6 +9,12 @@ if (args.Contains("--testlauf", StringComparer.OrdinalIgnoreCase))
     return await DryRun.RunAsync();
 }
 
+// Einmalig für den Betreiber des Prüfdienstes: Schlüsselpaar für die Treiberliste erzeugen.
+if (args.Contains("--schluessel-erzeugen", StringComparer.OrdinalIgnoreCase))
+{
+    return KeyTool.Run();
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o => o.ServiceName = "TreiberWaechter");
 builder.Logging.AddEventLog(new EventLogSettings { SourceName = "TreiberWaechter", LogName = "Application" });

@@ -8,8 +8,8 @@ namespace TreiberWaechter.Windows;
 /// <summary>Wo die signierte Treiberliste liegt und mit welchem Schlüssel sie geprüft wird.</summary>
 public static class CatalogConfig
 {
-    /// <summary>Leer, solange der Prüfdienst noch nicht eingerichtet ist. Dann ist die Quelle aus.</summary>
-    public const string Url = "";
+    /// <summary>Vom Prüfdienst (GitHub-Ablauf "Prüfdienst") täglich erstellt. Leer = Quelle aus.</summary>
+    public const string Url = "https://raw.githubusercontent.com/Darkhorse19800618/treiber-waechter/liste/treiberliste.json";
 
     /// <summary>Öffentlicher Schlüssel (ECDSA P-256) des Prüfdienstes. Der private Schlüssel liegt nur dort.</summary>
     public const string PublicKeyPem = "";
@@ -44,7 +44,7 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
         {
             Timeout = TimeSpan.FromMinutes(30),
         };
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.2"));
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.3"));
     }
 
     public string Id => SourceId;
