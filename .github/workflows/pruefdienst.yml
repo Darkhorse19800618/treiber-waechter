@@ -1,0 +1,52 @@
+# Prüfdienst: erstellt täglich die signierte Treiberliste und veröffentlicht sie im Zweig "liste".
+# Der Treiber-Wächter lädt sie von
+# https://raw.githubusercontent.com/<besitzer>/treiber-waechter/liste/treiberliste.json
+name: Prüfdienst
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # täglich 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pruefdienst
+  cancel-in-progress: false
+
+jobs:
+  liste:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Letzte Liste holen (bereits geprüfte Pakete werden übernommen)
+        shell: pwsh
+        run: |
+          git fetch origin liste --depth 1 2>$null
+          if ($LASTEXITCODE -eq 0) { git show origin/liste:treiberliste.json > vorherige.json }
+          exit 0
+
+      - name: Treiber suchen, prüfen und Liste signieren
+        shell: pwsh
+        env:
+          TW_SIGNING_KEY: ${{ secrets.TW_SIGNING_KEY }}
+        run: |
+          dotnet run --project tools/TreiberWaechter.Pruefdienst -c Release -- pruefdienst/suchbegriffe.json ausgabe vorherige.json
+
+      - name: Liste veröffentlichen
+        shell: pwsh
+        run: |
+          Set-Location ausgabe
+          git init -q -b liste
+          git config user.name "Pruefdienst"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add treiberliste.json treiberliste.json.sig
+          git commit -q -m "Treiberliste $(Get-Date -Format 'yyyy-MM-dd')"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" liste

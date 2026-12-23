@@ -121,3 +121,22 @@ public class CatalogTests
         Assert.Contains("abgelaufen", ex.Message);
     }
 }
+
+public class CatalogMatchingTests
+{
+    [Fact]
+    public void Compatible_ids_do_not_match_catalog_entries()
+    {
+        var device = new DeviceInfo
+        {
+            InstanceId = "HID\\X", Name = "Maus", HardwareIds = ["HID\\VID_046D&PID_C52B"], CompatibleIds = ["HID_DEVICE_SYSTEM_MOUSE"],
+        };
+        var entry = new CatalogEntry
+        {
+            Id = "x", Vendor = "V", Title = "T", HardwareIds = ["HID_DEVICE_SYSTEM_MOUSE"], DriverVersion = "1.0.0.0",
+            Url = "https://download.windowsupdate.com/a.cab", Sha256 = new string('b', 64), InfPath = "a.inf", PackageType = "cab",
+        };
+        var catalog = new DriverCatalog { Entries = [entry], ExpiresUtc = DateTime.UtcNow.AddDays(1) };
+        Assert.Empty(CatalogRules.ToOffers("hersteller", catalog, [device], 26100));
+    }
+}

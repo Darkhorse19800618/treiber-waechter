@@ -94,7 +94,9 @@ public static class CatalogRules
         var offers = new List<DriverOffer>();
         foreach (var entry in catalog.Entries)
         {
-            var matching = devices.Select(d => (Device: d, Id: entry.HardwareIds.FirstOrDefault(d.Matches))).Where(x => x.Id is not null).ToList();
+            // Nur genaue Hardware-IDs, keine allgemeinen kompatiblen IDs: sonst passte ein Eintrag auf viele fremde Geräte.
+            var matching = devices.Select(d => (Device: d, Id: entry.HardwareIds.FirstOrDefault(h => d.HardwareIds.Contains(h, StringComparer.OrdinalIgnoreCase))))
+                .Where(x => x.Id is not null).ToList();
             if (matching.Count == 0) continue;
             if (Validate(entry, osBuild, blocked) is { } problem)
             {

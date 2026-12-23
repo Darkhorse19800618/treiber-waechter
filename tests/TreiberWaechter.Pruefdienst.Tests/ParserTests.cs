@@ -1,0 +1,120 @@
+using TreiberWaechter.Pruefdienst;
+
+namespace TreiberWaechter.Pruefdienst.Tests;
+
+public class InfParserTests
+{
+    private const string Inf = """
+        ; Beispiel-INF
+        [Version]
+        Signature   = "$Windows NT$"
+        Class       = Display
+        Provider    = %NVIDIA%
+        CatalogFile = nv_dispi.cat
+        DriverVer   = 12/01/2026, 32.0.15.6636 ; Kommentar
+
+        [Manufacturer]
+        %NVIDIA% = NVIDIA_Devices, NTamd64.10.0...17098, NTarm64
+
+        [NVIDIA_Devices.NTamd64.10.0...17098]
+        %NVIDIA_DEV.2504% = Section001, PCI\VEN_10DE&DEV_2504
+        %NVIDIA_DEV.2504.397D.1462% = Section001, PCI\VEN_10DE&DEV_2504&SUBSYS_397D1462
+        "Text; mit Semikolon" = Section002, PCI\VEN_10DE&DEV_2487, \
+            PCI\VEN_10DE&DEV_2487&REV_A1
+
+        [NVIDIA_Devices.NTarm64]
+        %NVIDIA_DEV.9999% = Section009, PCI\VEN_10DE&DEV_9999
+
+        [Strings]
+        NVIDIA = "NVIDIA"
+        """;
+
+    [Fact]
+    public void Reads_version_provider_and_catalog()
+    {
+        var info = InfParser.Parse(Inf);
+        Assert.Equal("NVIDIA", info.Provider);
+        Assert.Equal(new DateTime(2026, 12, 1), info.DriverDate);
+        Assert.Equal("32.0.15.6636", info.DriverVersion);
+        Assert.Equal("nv_dispi.cat", info.CatalogFile);
+    }
+
+    [Fact]
+    public void Collects_only_x64_hardware_ids_including_continuation_lines()
+    {
+        var ids = InfParser.Parse(Inf).HardwareIds;
+        Assert.Contains("PCI\\VEN_10DE&DEV_2504", ids);
+        Assert.Contains("PCI\\VEN_10DE&DEV_2504&SUBSYS_397D1462", ids);
+        Assert.Contains("PCI\\VEN_10DE&DEV_2487", ids);
+        Assert.Contains("PCI\\VEN_10DE&DEV_2487&REV_A1", ids);
+        Assert.DoesNotContain("PCI\\VEN_10DE&DEV_9999", ids);
+    }
+
+    [Fact]
+    public void Undecorated_models_section_is_used()
+    {
+        var info = InfParser.Parse("""
+            [Version]
+            DriverVer=3/7/2026,1168.31.50.603
+            CatalogFile.NTamd64=rt640x64.cat
+            [Manufacturer]
+            %Realtek%=Realtek
+            [Realtek]
+            %RTL8168.DeviceDesc%=RTL8168.ndi, PCI\VEN_10EC&DEV_8168
+            """);
+        Assert.Equal(["PCI\\VEN_10EC&DEV_8168"], info.HardwareIds);
+        Assert.Equal("rt640x64.cat", info.CatalogFile);
+        Assert.Equal(new DateTime(2026, 3, 7), info.DriverDate);
+    }
+}
+
+public class UpdateCatalogParserTests
+{
+    private const string Id = "0a1b2c3d-1111-2222-3333-444455556666";
+
+    private static readonly string Html = $"""
+        <table class="resultsBorderSpacing">
+        <tr id="headerRow"><td>Title</td></tr>
+        <tr id="{Id}_R1">
+          <td class="resultsbottomBorder resultspadding" id="{Id}_C0_R1"><img src="x.gif"/></td>
+          <td class="resultsbottomBorder resultspadding" id="{Id}_C1_R1">
+            <a id='{Id}_link' href="javascript:void(0);">NVIDIA - Display - 32.0.15.6636</a>
+          </td>
+          <td class="resultsbottomBorder resultspadding" id="{Id}_C2_R1">Windows 11 Client, version 24H2 and later, Servicing Drivers</td>
+          <td class="resultsbottomBorder resultspadding" id="{Id}_C3_R1">Drivers (Display)</td>
+          <td class="resultsbottomBorder resultspadding" id="{Id}_C4_R1">12/2/2026</td>
+          <td class="resultsbottomBorder resultspadding" id="{Id}_C5_R1">32.0.15.6636</td>
+          <td class="resultsbottomBorder resultspadding" id="{Id}_C6_R1"><span id="{Id}_size">804.3 MB</span></td>
+        </tr>
+        </table>
+        """;
+
+    [Fact]
+    public void Parses_result_rows()
+    {
+        var hit = Assert.Single(UpdateCatalogClient.ParseSearch(Html));
+        Assert.Equal(Id, hit.UpdateId);
+        Assert.Equal("NVIDIA - Display - 32.0.15.6636", hit.Title);
+        Assert.Contains("Windows 11", hit.Products);
+        Assert.Equal("Drivers (Display)", hit.Classification);
+        Assert.Equal(new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc), hit.LastUpdated);
+        Assert.Equal("804.3 MB", hit.Size);
+    }
+
+    [Fact]
+    public void Parses_download_urls()
+    {
+        var js = """
+            var downloadInformation = new Array();
+            downloadInformation[0] = new Object();
+            downloadInformation[0].files[0].url = 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2026/12/abc_def.cab';
+            downloadInformation[0].files[0].fileName = 'abc_def.cab';
+            """;
+        Assert.Equal(["https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2026/12/abc_def.cab"],
+            UpdateCatalogClient.ParseDownloadUrls(js));
+    }
+
+    [Fact]
+    public void Download_host_is_on_the_client_allowlist() =>
+        Assert.True(TreiberWaechter.Core.CatalogRules.IsAllowedUrl("https://catalog.s.download.windowsupdate.com/d/msdownload/x.cab"));
+}
