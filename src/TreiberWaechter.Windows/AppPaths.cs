@@ -12,6 +12,7 @@ public static class AppPaths
     public static string State => Path.Combine(DataRoot, "zustand.json");
     public static string History => Path.Combine(DataRoot, "verlauf.jsonl");
     public static string Backups => Path.Combine(DataRoot, "Sicherungen");
+    public static string Vendor => Path.Combine(DataRoot, "Hersteller");
 
     /// <summary>
     /// Nur SYSTEM und Administratoren dürfen schreiben, normale Nutzer nur lesen.

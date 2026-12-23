@@ -67,7 +67,7 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                 result.Add(new DeviceInfo
                 {
                     InstanceId = id,
-                    Name = mo["Name"] as string ?? id,
+                    Name = (mo["Name"] as string)?.Trim() is { Length: > 0 } n ? n : id,
                     DeviceClass = cls,
                     Manufacturer = mo["Manufacturer"] as string,
                     HardwareIds = hardwareIds,

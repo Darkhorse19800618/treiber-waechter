@@ -75,7 +75,7 @@ public sealed class WindowsUpdateDriverSource(Action<string>? log = null) : IDri
             });
             _lastSearch[id] = update;
         }
-        log?.Invoke($"Windows Update: {offers.Count} passende Treiber gefunden.");
+        log?.Invoke($"Windows Update: {count} Treiber-Angebote insgesamt, davon {offers.Count} passend zu Geräten dieses PCs.");
         return offers;
     }
 

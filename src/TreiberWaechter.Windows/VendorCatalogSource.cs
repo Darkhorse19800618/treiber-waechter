@@ -1,0 +1,189 @@
+using System.IO.Compression;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using TreiberWaechter.Core;
+
+namespace TreiberWaechter.Windows;
+
+/// <summary>Wo die signierte Treiberliste liegt und mit welchem Schlüssel sie geprüft wird.</summary>
+public static class CatalogConfig
+{
+    /// <summary>Leer, solange der Prüfdienst noch nicht eingerichtet ist. Dann ist die Quelle aus.</summary>
+    public const string Url = "";
+
+    /// <summary>Öffentlicher Schlüssel (ECDSA P-256) des Prüfdienstes. Der private Schlüssel liegt nur dort.</summary>
+    public const string PublicKeyPem = "";
+}
+
+/// <summary>
+/// Treiberquelle Rang 1/2: Herstellertreiber laut signierter Treiberliste.
+/// Pakete kommen nur von den Herstellerservern, werden per SHA-256 geprüft, entpackt und
+/// als reines Treiberpaket (INF) über pnputil installiert, ohne Zusatzsoftware der Hersteller (F06).
+/// </summary>
+public sealed class VendorCatalogSource : IDriverSource, IDisposable
+{
+    public const string SourceId = "hersteller";
+    private const int ErrorSuccessRebootRequired = 3010;
+    private const int ErrorNoMoreItems = 259;
+
+    private readonly string _catalogUrl;
+    private readonly string _publicKeyPem;
+    private readonly string _workRoot;
+    private readonly Action<string>? _log;
+    private readonly HttpClient _http;
+    private DriverCatalog? _catalog;
+
+    public VendorCatalogSource(string catalogUrl, string publicKeyPem, string workRoot, Action<string>? log = null)
+    {
+        _catalogUrl = catalogUrl;
+        _publicKeyPem = publicKeyPem;
+        _workRoot = workRoot;
+        _log = log;
+        // Keine automatischen Weiterleitungen: jede Adresse muss selbst auf der Freigabeliste stehen.
+        _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, AutomaticDecompression = System.Net.DecompressionMethods.All })
+        {
+            Timeout = TimeSpan.FromMinutes(30),
+        };
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.2"));
+    }
+
+    public string Id => SourceId;
+    public string DisplayName => "Hersteller (geprüfte Liste)";
+    public int Rank => 1;
+    public bool IsConfigured => _catalogUrl.Length > 0 && _publicKeyPem.Length > 0;
+
+    private string CachePath => Path.Combine(_workRoot, "treiberliste.json");
+    private string Downloads => Path.Combine(_workRoot, "Downloads");
+
+    public async Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct)
+    {
+        if (!IsConfigured) return [];
+        _catalog = await LoadCatalogAsync(ct);
+        var offers = CatalogRules.ToOffers(SourceId, _catalog, devices, Environment.OSVersion.Version.Build, _log);
+        _log?.Invoke($"Herstellerliste: {_catalog.Entries.Count} Einträge, {offers.Count} passend zu Geräten dieses PCs.");
+        return offers;
+    }
+
+    private async Task<DriverCatalog> LoadCatalogAsync(CancellationToken ct)
+    {
+        try
+        {
+            var bytes = await _http.GetByteArrayAsync(_catalogUrl, ct);
+            var signature = Convert.FromBase64String((await _http.GetStringAsync(_catalogUrl + ".sig", ct)).Trim());
+            var catalog = CatalogSignature.Verify(bytes, signature, _publicKeyPem, DateTime.UtcNow);
+            Directory.CreateDirectory(_workRoot);
+            AtomicFile.WriteAllText(CachePath, System.Text.Encoding.UTF8.GetString(bytes));
+            File.WriteAllText(CachePath + ".sig", Convert.ToBase64String(signature));
+            return catalog;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            // Ohne Verbindung die zuletzt geprüfte Liste nehmen, solange sie nicht abgelaufen ist.
+            if (File.Exists(CachePath) && File.Exists(CachePath + ".sig"))
+            {
+                _log?.Invoke($"Treiberliste nicht erreichbar ({ex.Message}), nutze die zuletzt geladene.");
+                return CatalogSignature.Verify(await File.ReadAllBytesAsync(CachePath, ct),
+                    Convert.FromBase64String(await File.ReadAllTextAsync(CachePath + ".sig", ct)), _publicKeyPem, DateTime.UtcNow);
+            }
+            throw;
+        }
+    }
+
+    public async Task<InstallOutcome> InstallAsync(DriverOffer offer, CancellationToken ct)
+    {
+        var entry = _catalog?.Entries.FirstOrDefault(e => e.Id == offer.OfferId);
+        if (entry is null) return new(InstallResult.Fehlgeschlagen, "Der Treiber steht nicht mehr in der Treiberliste.");
+
+        var blocked = _catalog!.BlockedSha256.Select(h => h.ToLowerInvariant()).ToHashSet();
+        if (CatalogRules.Validate(entry, Environment.OSVersion.Version.Build, blocked) is { } problem)
+            return new(InstallResult.Fehlgeschlagen, problem);
+
+        var extractDir = Path.Combine(_workRoot, "Entpackt", entry.Id);
+        try
+        {
+            var package = await DownloadAsync(entry, ct);
+            TryDelete(extractDir);
+            Extract(package, entry.PackageType, extractDir);
+            var inf = Path.GetFullPath(Path.Combine(extractDir, entry.InfPath));
+            if (!inf.StartsWith(Path.GetFullPath(extractDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(inf))
+                return new(InstallResult.Fehlgeschlagen, "Die INF-Datei fehlt im Paket.");
+
+            // pnputil installiert nur gültig signierte Treiber (N01) und nur auf passende Geräte.
+            var (exit, output) = DriverBackup.Run("pnputil.exe", $"/add-driver \"{inf}\" /install", TimeSpan.FromMinutes(15));
+            _log?.Invoke($"pnputil Code {exit}: {output.Trim()}");
+            File.Delete(package); // Nach Erfolg oder Fehler neu laden, nie ein halbes Paket wiederverwenden.
+            return exit switch
+            {
+                0 => new(InstallResult.Installiert, "Installiert."),
+                ErrorSuccessRebootRequired => new(InstallResult.NeustartNoetig, "Neustart nötig."),
+                ErrorNoMoreItems => new(InstallResult.Fehlgeschlagen, "Windows hat den Treiber für kein Gerät übernommen."),
+                _ => new(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {exit}."),
+            };
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or CatalogException or UnauthorizedAccessException)
+        {
+            return new(InstallResult.Fehlgeschlagen, ex.Message);
+        }
+        finally
+        {
+            TryDelete(extractDir);
+        }
+    }
+
+    /// <summary>Lädt fortsetzbar (F05) und prüft Größe und SHA-256 gegen die Liste.</summary>
+    private async Task<string> DownloadAsync(CatalogEntry entry, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Downloads);
+        var target = Path.Combine(Downloads, entry.Sha256.ToLowerInvariant() + "." + entry.PackageType.ToLowerInvariant());
+        var partial = target + ".teil";
+
+        if (!File.Exists(target))
+        {
+            var have = File.Exists(partial) ? new FileInfo(partial).Length : 0;
+            using var request = new HttpRequestMessage(HttpMethod.Get, entry.Url);
+            if (have > 0) request.Headers.Range = new RangeHeaderValue(have, null);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if ((int)response.StatusCode is >= 300 and < 400)
+                throw new HttpRequestException("Der Herstellerserver leitet um; die Treiberliste muss aktualisiert werden.");
+            response.EnsureSuccessStatusCode();
+            var append = have > 0 && response.StatusCode == System.Net.HttpStatusCode.PartialContent;
+            await using (var file = new FileStream(partial, append ? FileMode.Append : FileMode.Create, FileAccess.Write))
+            await using (var body = await response.Content.ReadAsStreamAsync(ct))
+            {
+                await body.CopyToAsync(file, ct);
+            }
+            File.Move(partial, target, overwrite: true);
+        }
+
+        var info = new FileInfo(target);
+        string hash;
+        await using (var stream = File.OpenRead(target))
+            hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
+        if ((entry.Size > 0 && info.Length != entry.Size) || !string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            File.Delete(target);
+            throw new InvalidDataException("Die Prüfsumme des Pakets stimmt nicht. Es wurde verworfen.");
+        }
+        return target;
+    }
+
+    private static void Extract(string package, string type, string target)
+    {
+        Directory.CreateDirectory(target);
+        if (type.Equals("zip", StringComparison.OrdinalIgnoreCase))
+        {
+            // ExtractToDirectory lehnt Einträge ab, die aus dem Zielordner herausführen.
+            ZipFile.ExtractToDirectory(package, target, overwriteFiles: true);
+            return;
+        }
+        var (exit, output) = DriverBackup.Run("expand.exe", $"\"{package}\" -F:* \"{target}\"", TimeSpan.FromMinutes(10));
+        if (exit != 0) throw new InvalidDataException($"Entpacken fehlgeschlagen: {output.Trim()}");
+    }
+
+    private static void TryDelete(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    public void Dispose() => _http.Dispose();
+}

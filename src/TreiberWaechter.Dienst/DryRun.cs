@@ -27,17 +27,19 @@ internal static class DryRun
                 Console.WriteLine($"[{(group.Key.Length == 0 ? "Ohne Klasse" : group.Key)}]");
                 foreach (var d in group.OrderBy(d => d.Name))
                 {
-                    var driver = d.Driver is null ? "kein Treiber" : $"{d.Driver.Version} vom {d.Driver.Date:dd.MM.yyyy} ({d.Driver.Provider})";
+                    var driver = d.Driver is null ? (d.HasProblem ? "kein Treiber" : "kein eigener Treiber (nicht nötig)") : $"{d.Driver.Version} vom {d.Driver.Date:dd.MM.yyyy} ({d.Driver.Provider})";
                     var problem = d.HasProblem ? $"  PROBLEM Code {d.ProblemCode}" : "";
                     Console.WriteLine($"  {d.Name}: {driver}{problem}");
                 }
             }
 
             Console.WriteLine();
+            Console.WriteLine(CatalogConfig.Url.Length == 0 ? "Herstellerliste ist noch nicht eingerichtet." : "Lade Herstellerliste …");
             Console.WriteLine("Suche bei Windows Update, das kann einige Minuten dauern …");
             var engine = new UpdateEngine(
                 inventory,
-                [new WindowsUpdateDriverSource(Console.WriteLine)],
+                [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, Path.Combine(temp, "Hersteller"), Console.WriteLine),
+                 new WindowsUpdateDriverSource(Console.WriteLine)],
                 new DriverBackup(Path.Combine(temp, "Sicherungen")),
                 new WindowsSystemConditions(),
                 new JsonFileStore<Settings>(File.Exists(AppPaths.Settings) ? AppPaths.Settings : Path.Combine(temp, "s.json"), () => new Settings()),

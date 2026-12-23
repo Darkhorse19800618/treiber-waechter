@@ -3,7 +3,7 @@
 Windows-Programm, das Gerätetreiber im Hintergrund aktuell hält. Grundlage ist das
 [Lastenheft](https://claude.ai/artifact/3mZR5oCKSzKVYReuL1Z4zU).
 
-Version 0.1.0 ist die erste Testversion.
+Version 0.2.0: Programmteil für die signierte Herstellerliste ist fertig, die Liste selbst (Prüfdienst) folgt.
 
 ## Aufbau
 
@@ -13,7 +13,7 @@ Version 0.1.0 ist die erste Testversion.
 | `src/TreiberWaechter.Windows` | Windows-Anbindung: Geräteerkennung (WMI), Treibersuche und Installation über die Windows Update Agent API, Sicherung aus dem Treiberspeicher, Rollback (`UpdateDriverForPlugAndPlayDevices`), Wiederherstellungspunkt, Akku/Netz/CPU. |
 | `src/TreiberWaechter.Dienst` | Windows-Dienst (LocalSystem). Zeitplan, Named-Pipe-Schnittstelle für die Oberfläche, Testlauf (`--testlauf`). |
 | `src/TreiberWaechter.App` | Oberfläche ohne Adminrechte: Symbol im Infobereich, Benachrichtigungen, Fenster mit Geräten, Verlauf, Sicherungen, Einstellungen. |
-| `tests/TreiberWaechter.Core.Tests` | 58 Tests der Kernlogik. |
+| `tests/TreiberWaechter.Core.Tests` | 81 Tests der Kernlogik. |
 | `installer/` | Einrichtungs- und Deinstallationsskript, Testlauf, Anleitung. |
 
 Ablauf eines Updates: erkennen → suchen → prüfen → sichern (Treiberpaket und Wiederherstellungspunkt) →
@@ -25,7 +25,8 @@ Umgesetzt: F01–F16 und F17 (Export), N01 (nur signierte Treiber aus Windows Up
 
 Noch offen:
 
-- **Herstellerquellen (Rang 1 und 2)**: NVIDIA, AMD, Intel, Realtek, Drucker- und PC-Hersteller. Die Schnittstelle `IDriverSource` ist vorbereitet; jede Quelle wird einzeln angebunden, weil kaum ein Hersteller eine offizielle Abfrage anbietet.
+- **Prüfdienst für die Herstellerliste**: läuft täglich bei GitHub, sucht Treiber (zuerst im Microsoft Update Catalog, dann bei Herstellern), prüft Pakete und signiert die Liste. Im Programm fertig: `VendorCatalogSource` (Signatur, Ablaufdatum, nur Herstellerserver, SHA-256, fortsetzbarer Download, Installation per pnputil). Ausgeschaltet, bis `CatalogConfig` Adresse und Schlüssel hat.
+- Pakete im EXE-Format (z. B. NVIDIA-Installer) werden noch nicht entpackt, nur zip und cab.
 - **N02** Abgleich mit der Microsoft-Sperrliste für anfällige Treiber (bei Windows-Update-Treibern bereits durch Microsoft abgedeckt, wird mit den Herstellerquellen nötig).
 - **N11** signierte, nachladbare Quellenliste.
 - **F18/F19** Beta-Treiber und Problemhinweise.
