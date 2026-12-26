@@ -71,6 +71,13 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
         _log?.Invoke($"Herstellerliste geladen und Signatur geprüft (erstellt {_catalog.CreatedUtc:dd.MM.yyyy HH:mm} UTC, gültig bis {_catalog.ExpiresUtc:dd.MM.yyyy}).");
         var offers = CatalogRules.ToOffers(SourceId, _catalog, devices, Environment.OSVersion.Version.Build, _log);
         _log?.Invoke($"Herstellerliste: {_catalog.Entries.Count} Einträge, {offers.Count} passend zu Geräten dieses PCs.");
+        foreach (var offer in offers)
+        {
+            var device = devices.First(d => d.HardwareIds.Contains(offer.HardwareId, StringComparer.OrdinalIgnoreCase));
+            var newer = DriverVersion.IsNewer(offer, device.Driver);
+            _log?.Invoke($"  {device.Name}: installiert {device.Driver?.Version ?? "kein Treiber"}, Liste {offer.DriverVersion} vom {offer.DriverDate:dd.MM.yyyy}" +
+                         (newer ? " -> neuer" : " -> nicht neuer, bleibt"));
+        }
         return offers;
     }
 

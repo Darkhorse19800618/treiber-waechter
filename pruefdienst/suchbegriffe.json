@@ -1,9 +1,7 @@
 [
-  { "query": "NVIDIA GeForce RTX 3060", "vendor": "NVIDIA" },
-  { "query": "Realtek PCIe GbE Family Controller", "vendor": "Realtek" },
-  { "query": "Realtek High Definition Audio", "vendor": "Realtek" },
-  { "query": "AMD SMBus", "vendor": "AMD" },
-  { "query": "AMD GPIO Controller", "vendor": "AMD" },
-  { "query": "AMD PSP", "vendor": "AMD" },
-  { "query": "TP-Link Wireless USB Adapter", "vendor": "TP-Link" }
+  { "query": "NVIDIA - Display", "vendor": "NVIDIA", "maxResults": 4 },
+  { "query": "Realtek - Net", "vendor": "Realtek", "maxResults": 4 },
+  { "query": "Realtek - MEDIA", "vendor": "Realtek", "maxResults": 4 },
+  { "query": "Advanced Micro Devices, Inc System", "vendor": "AMD", "maxResults": 6 },
+  { "query": "TP-Link Systems Inc. Net", "vendor": "TP-Link", "maxResults": 6 }
 ]
