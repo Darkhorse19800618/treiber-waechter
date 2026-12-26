@@ -170,15 +170,22 @@ async Task<List<CatalogEntry>> CheckPackageAsync(CatalogHit hit, SearchTerm term
 static bool IsWhqlSigned(string catalogFile)
 {
     var script = "$s = Get-AuthenticodeSignature -LiteralPath $env:TW_CAT; " +
+                 "Write-Output \"$($s.Status)|$($s.SignerCertificate.Subject)|$($s.StatusMessage)\"; " +
                  "if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like '*Microsoft Windows Hardware Compatibility Publisher*') { exit 0 } else { exit 1 }";
-    var psi = new ProcessStartInfo("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script])
+    // pwsh bevorzugen; Windows PowerShell 5.1 lädt aus einer pwsh-Umgebung heraus sonst falsche Module.
+    var shell = File.Exists(@"C:\Program Files\PowerShell\7\pwsh.exe") ? @"C:\Program Files\PowerShell\7\pwsh.exe" : "powershell.exe";
+    var psi = new ProcessStartInfo(shell, ["-NoProfile", "-NonInteractive", "-Command", script])
     {
         UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
     };
     psi.Environment["TW_CAT"] = catalogFile;
+    psi.Environment.Remove("PSModulePath");
     using var p = Process.Start(psi)!;
+    var output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
     p.WaitForExit(60_000);
-    return p.HasExited && p.ExitCode == 0;
+    var ok = p.HasExited && p.ExitCode == 0;
+    if (!ok) Console.WriteLine($"  Signaturprüfung {Path.GetFileName(catalogFile)}: {output.Trim()}");
+    return ok;
 }
 
 static (int, string) Run(string file, string arguments)
