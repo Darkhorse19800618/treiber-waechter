@@ -12,7 +12,12 @@ public static class CatalogConfig
     public const string Url = "https://raw.githubusercontent.com/Darkhorse19800618/treiber-waechter/liste/treiberliste.json";
 
     /// <summary>Öffentlicher Schlüssel (ECDSA P-256) des Prüfdienstes. Der private Schlüssel liegt nur dort.</summary>
-    public const string PublicKeyPem = "";
+    public const string PublicKeyPem = """
+        -----BEGIN PUBLIC KEY-----
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENoIyzYS7riQmhc2IPh7yiOeAp783
+        w3dnlR13s/TMigBlSTAW/zwCk69IAMWttPrTPOwp7bt1S+EyadtH9r4EDQ==
+        -----END PUBLIC KEY-----
+        """;
 }
 
 /// <summary>
@@ -44,7 +49,7 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
         {
             Timeout = TimeSpan.FromMinutes(30),
         };
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.3"));
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.3.1"));
     }
 
     public string Id => SourceId;
