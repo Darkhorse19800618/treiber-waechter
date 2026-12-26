@@ -11,7 +11,8 @@ public static class Json
 
     private static JsonSerializerOptions Create(bool indented)
     {
-        var o = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = indented };
+        // Immer \n als Zeilenende, auch unter Windows: Die Signatur der Treiberliste gilt für genau diese Bytes.
+        var o = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = indented, NewLine = "\n" };
         o.Converters.Add(new JsonStringEnumConverter());
         return o;
     }

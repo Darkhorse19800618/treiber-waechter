@@ -51,6 +51,8 @@ jobs:
         run: |
           Set-Location ausgabe
           git init -q -b liste
+          # Zeilenenden nicht umwandeln, sonst passt die Signatur nicht mehr zu den Bytes.
+          git config core.autocrlf false
           git config user.name "Pruefdienst"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add treiberliste.json treiberliste.json.sig
