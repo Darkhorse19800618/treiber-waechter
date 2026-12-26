@@ -101,7 +101,11 @@ using (var key = ECDsa.Create())
     await File.WriteAllTextAsync(Path.Combine(output, "treiberliste.json.sig"), Convert.ToBase64String(signature));
 }
 
+string publicPem;
+using (var k = ECDsa.Create()) { k.ImportFromPem(keyPem); publicPem = k.ExportSubjectPublicKeyInfoPem(); }
 report.Insert(0, $"## Treiberliste vom {now:yyyy-MM-dd HH:mm} UTC: {entries.Count} Treiber\n");
+// Der öffentliche Schlüssel ist nicht geheim. So lässt sich prüfen, ob er zum eingebauten passt.
+report.Add($"\nÖffentlicher Schlüssel des Secrets:\n```\n{publicPem}\n```");
 var summary = string.Join('\n', report);
 Console.WriteLine(summary);
 if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryFile)
