@@ -80,8 +80,8 @@ foreach (var term in queries)
     }
 }
 
-// Doppelte (gleiche Paket-ID) entfernen, ältere als 2 Jahre weglassen.
-entries = entries.GroupBy(e => e.Id).Select(g => g.First()).Where(e => e.DriverDate > now.AddYears(-2)).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
+// Doppelte (gleiches Paket, gleiche INF; der Katalog führt dasselbe Paket oft für mehrere Windows-Versionen) entfernen, ältere als 2 Jahre weglassen.
+entries = entries.GroupBy(e => (e.Sha256, e.InfPath.ToLowerInvariant())).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-2)).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
 
 var catalog = new DriverCatalog
 {
