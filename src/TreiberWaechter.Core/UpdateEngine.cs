@@ -313,6 +313,23 @@ public sealed class UpdateEngine
             return true;
         }
 
+        // Installation „erfolgreich“, aber Windows hat den bisherigen Treiber behalten: nicht immer wieder versuchen.
+        if (!device.HasProblem && pending.OldVersion is not null && device.Driver?.Version == pending.OldVersion && pending.NewVersion != pending.OldVersion)
+        {
+            ExcludeOffer(device, pending.OfferKey, pending.NewVersion, "Windows hat den bisherigen Treiber behalten.");
+            _history.Add(new HistoryEntry
+            {
+                Kind = HistoryKind.Hinweis,
+                DeviceName = device.Name,
+                InstanceId = device.InstanceId,
+                OldVersion = pending.OldVersion,
+                NewVersion = pending.NewVersion,
+                Source = SourceName(pending.OfferKey),
+                Message = "Windows hat den neuen Treiber nicht übernommen und den bisherigen behalten. Diese Version wird nicht erneut versucht.",
+            });
+            return false;
+        }
+
         var broken = pending.WasWorkingBefore && device.HasProblem;
         var unsigned = device.Driver is { IsSigned: false };
         if (!broken && !unsigned)

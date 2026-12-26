@@ -20,6 +20,8 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
     /// <summary>Problemcode, den das Gerät nach der Installation hat.</summary>
     public int ProblemAfterInstall { get; set; }
     public bool ThrowOnSearch { get; set; }
+    /// <summary>Installation meldet Erfolg, ändert aber nichts am Gerät.</summary>
+    public bool KeepOldDriver { get; set; }
 
     public Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct) =>
         ThrowOnSearch ? throw new InvalidOperationException("Dienst nicht erreichbar") : Task.FromResult<IReadOnlyList<DriverOffer>>(Offers.ToList());
@@ -27,7 +29,7 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
     public Task<InstallOutcome> InstallAsync(DriverOffer offer, CancellationToken ct)
     {
         Installed.Add(offer);
-        if (NextResult != InstallResult.Fehlgeschlagen)
+        if (NextResult != InstallResult.Fehlgeschlagen && !KeepOldDriver)
         {
             var i = inventory.Devices.FindIndex(d => d.Matches(offer.HardwareId));
             var d = inventory.Devices[i];
@@ -334,5 +336,16 @@ public sealed class EngineTests : IDisposable
         Assert.Equal(5, _source.Installed.Count);
         Assert.Equal(UpdateEngine.BackupsKeptPerDevice, _state.Load().Backups.Count);
         Assert.Equal(2, _backup.Deleted.Count);
+    }
+
+    [Fact]
+    public async Task Unchanged_driver_after_install_is_not_retried()
+    {
+        _source.KeepOldDriver = true;
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Single(_source.Installed);
+        Assert.Contains(History, h => h.Kind == HistoryKind.Hinweis && h.Message.Contains("bisherigen behalten"));
+        Assert.DoesNotContain(History, h => h.Kind == HistoryKind.Installiert);
     }
 }

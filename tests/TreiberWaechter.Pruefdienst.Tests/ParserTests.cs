@@ -37,6 +37,7 @@ public class InfParserTests
         Assert.Equal(new DateTime(2026, 12, 1), info.DriverDate);
         Assert.Equal("32.0.15.6636", info.DriverVersion);
         Assert.Equal("nv_dispi.cat", info.CatalogFile);
+        Assert.Equal("Display", info.Class);
     }
 
     [Fact]

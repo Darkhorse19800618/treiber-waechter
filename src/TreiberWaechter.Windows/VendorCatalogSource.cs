@@ -49,7 +49,7 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
         {
             Timeout = TimeSpan.FromMinutes(30),
         };
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.3.1"));
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.3.2"));
     }
 
     public string Id => SourceId;

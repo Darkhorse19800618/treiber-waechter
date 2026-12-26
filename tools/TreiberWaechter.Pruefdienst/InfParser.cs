@@ -4,7 +4,7 @@ using System.Text;
 namespace TreiberWaechter.Pruefdienst;
 
 /// <summary>Was der Prüfdienst aus einer INF-Datei braucht.</summary>
-internal sealed record InfInfo(string? Provider, DateTime? DriverDate, string? DriverVersion, string? CatalogFile, List<string> HardwareIds);
+internal sealed record InfInfo(string? Provider, DateTime? DriverDate, string? DriverVersion, string? CatalogFile, List<string> HardwareIds, string? Class = null);
 
 /// <summary>
 /// Liest die für die Treiberliste nötigen Angaben aus einer INF-Datei:
@@ -77,7 +77,8 @@ internal static class InfParser
             }
         }
 
-        return new InfInfo(Resolve(version.GetValueOrDefault("Provider")), date, driverVersion, Resolve(catalog), ids.Order(StringComparer.OrdinalIgnoreCase).ToList());
+        return new InfInfo(Resolve(version.GetValueOrDefault("Provider")), date, driverVersion, Resolve(catalog), ids.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            Resolve(version.GetValueOrDefault("Class")));
     }
 
     public static string ReadFile(string path)

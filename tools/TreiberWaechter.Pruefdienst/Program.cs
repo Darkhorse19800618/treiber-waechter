@@ -59,7 +59,7 @@ foreach (var term in queries)
         foreach (var hit in hits)
         {
             // Bereits geprüfte Pakete aus der letzten Liste übernehmen, statt sie jeden Tag neu zu laden.
-            var known = previous?.Entries.Where(e => e.Id.StartsWith($"muc-{hit.UpdateId}-", StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
+            var known = previous?.Entries.Where(e => e.Id.StartsWith($"muc2-{hit.UpdateId}-", StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
             if (known.Count > 0)
             {
                 entries.AddRange(known);
@@ -142,6 +142,10 @@ async Task<List<CatalogEntry>> CheckPackageAsync(CatalogHit hit, SearchTerm term
         {
             var inf = InfParser.Parse(InfParser.ReadFile(infPath));
             if (inf.HardwareIds.Count == 0 || inf.DriverDate is null || DriverVersion.Parse(inf.DriverVersion) is null) continue;
+            // Erweiterungs- und Software-INFs ersetzen nicht den Gerätetreiber; die Version des Geräts ändert sich
+            // dadurch nicht, und das Programm würde sie immer wieder anbieten.
+            if (inf.Class is { } cls && (cls.Equals("Extension", StringComparison.OrdinalIgnoreCase) || cls.Equals("SoftwareComponent", StringComparison.OrdinalIgnoreCase)))
+                continue;
             var cat = inf.CatalogFile is null ? null : Path.Combine(Path.GetDirectoryName(infPath)!, inf.CatalogFile);
             // Nur von Microsoft geprüfte Treiber (WHQL-Signatur) kommen auf die Liste.
             if (cat is null || !File.Exists(cat) || !IsWhqlSigned(cat))
@@ -152,7 +156,7 @@ async Task<List<CatalogEntry>> CheckPackageAsync(CatalogHit hit, SearchTerm term
             var relative = Path.GetRelativePath(extracted, infPath).Replace('\\', '/');
             result.Add(new CatalogEntry
             {
-                Id = $"muc-{hit.UpdateId}-{Path.GetFileNameWithoutExtension(infPath).ToLowerInvariant()}",
+                Id = $"muc2-{hit.UpdateId}-{Path.GetFileNameWithoutExtension(infPath).ToLowerInvariant()}",
                 Vendor = term.Vendor ?? inf.Provider ?? "Unbekannt",
                 Title = hit.Title,
                 HardwareIds = inf.HardwareIds,
