@@ -161,4 +161,21 @@ public class CatalogMatchingTests
         var offers = CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(generic, specific), [device], 26100);
         Assert.Equal("baugruppe", UpdatePlanner.PickBest(device, offers, _ => 1)!.OfferId);
     }
+
+    [Fact]
+    public void Chip_id_from_compatible_ids_matches_but_class_ids_do_not()
+    {
+        // So meldet Windows eine Intel-Grafik: VEN&DEV ohne SUBSYS steht nur unter den kompatiblen IDs.
+        var device = new DeviceInfo
+        {
+            InstanceId = "PCI\\X", Name = "Intel HD Graphics 620",
+            HardwareIds = ["PCI\\VEN_8086&DEV_5916&SUBSYS_39E617AA&REV_02", "PCI\\VEN_8086&DEV_5916&SUBSYS_39E617AA", "PCI\\VEN_8086&DEV_5916&CC_030000"],
+            CompatibleIds = ["PCI\\VEN_8086&DEV_5916&REV_02", "PCI\\VEN_8086&DEV_5916", "PCI\\VEN_8086&CC_030000", "PCI\\CC_0300"],
+        };
+        var intel = CatalogTests.Entry() with { HardwareIds = ["PCI\\VEN_8086&DEV_5916"] };
+        Assert.Equal("PCI\\VEN_8086&DEV_5916", Assert.Single(CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(intel), [device], 19045)).HardwareId);
+
+        var classOnly = CatalogTests.Entry() with { HardwareIds = ["PCI\\CC_0300", "PCI\\VEN_8086&CC_030000"] };
+        Assert.Empty(CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(classOnly), [device], 19045));
+    }
 }

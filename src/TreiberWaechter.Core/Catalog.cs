@@ -94,10 +94,9 @@ public static class CatalogRules
         var offers = new List<DriverOffer>();
         foreach (var entry in catalog.Entries)
         {
-            // Nur genaue Hardware-IDs, keine allgemeinen kompatiblen IDs: sonst passte ein Eintrag auf viele fremde Geräte.
-            // Je Gerät zählt seine genaueste ID, die in der INF steht.
+            // Je Gerät zählt seine genaueste ID, die in der INF steht. Allgemeine Klassen-IDs zählen nicht (siehe MatchIds).
             var ids = new HashSet<string>(entry.HardwareIds, StringComparer.OrdinalIgnoreCase);
-            var matching = devices.Select(d => (Device: d, Id: d.HardwareIds.FirstOrDefault(ids.Contains)))
+            var matching = devices.Select(d => (Device: d, Id: MatchIds(d).FirstOrDefault(ids.Contains)))
                 .Where(x => x.Id is not null && !IsMeantForOtherSubsystems(x.Id, ids)).ToList();
             if (matching.Count == 0) continue;
             if (Validate(entry, osBuild, blocked) is { } problem)
@@ -123,6 +122,19 @@ public static class CatalogRules
         }
         return offers;
     }
+
+    /// <summary>
+    /// Die IDs eines Geräts, über die ein Listeneintrag passen darf, genaueste zuerst: alle Hardware-IDs und von den
+    /// kompatiblen IDs nur die des Chips selbst. Windows führt z. B. PCI\VEN_8086&amp;DEV_5916 (ohne SUBSYS) nur als
+    /// kompatible ID; allgemeine Klassen-IDs wie PCI\CC_0300 oder HID_DEVICE_SYSTEM_MOUSE passen dagegen auf viele
+    /// fremde Geräte und zählen nie.
+    /// </summary>
+    public static IEnumerable<string> MatchIds(DeviceInfo device) =>
+        device.HardwareIds.Concat(device.CompatibleIds.Where(IsChipSpecific));
+
+    public static bool IsChipSpecific(string id) =>
+        (id.Contains("VEN_", StringComparison.OrdinalIgnoreCase) && id.Contains("DEV_", StringComparison.OrdinalIgnoreCase)) ||
+        (id.Contains("VID_", StringComparison.OrdinalIgnoreCase) && id.Contains("PID_", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Ein Paket, das eine Chip-ID nur für bestimmte Baugruppen anderer Hersteller nennt (SUBSYS_…), ist für deren

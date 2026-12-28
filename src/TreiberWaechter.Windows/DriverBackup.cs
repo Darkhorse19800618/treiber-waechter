@@ -63,12 +63,13 @@ public sealed partial class DriverBackup(string backupRoot, Action<string>? log 
 
     /// <summary>
     /// Für den Rollback wird die spezifischste Hardware-ID genommen, damit nur dieses Gerätemodell
-    /// betroffen ist und nicht alle Geräte einer allgemeinen Klasse.
+    /// betroffen ist und nicht alle Geräte einer allgemeinen Klasse. Das ist die ID, über die der alte Treiber passte;
+    /// das kann auch eine kompatible ID wie PCI\VEN_8086&amp;DEV_5916 sein, sonst ließe sich der alte Treiber nicht zurückholen.
     /// </summary>
     private static string PickHardwareId(DeviceInfo device)
     {
         var matched = device.Driver?.MatchedHardwareId;
-        return matched is not null && device.HardwareIds.Contains(matched, StringComparer.OrdinalIgnoreCase)
+        return matched is not null && device.Matches(matched)
             ? matched
             : device.HardwareIds[0];
     }

@@ -67,8 +67,12 @@ public static class UpdatePlanner
 
     private static int Specificity(DeviceInfo device, string hardwareId)
     {
-        for (var i = 0; i < device.HardwareIds.Count; i++)
-            if (string.Equals(device.HardwareIds[i], hardwareId, StringComparison.OrdinalIgnoreCase)) return i;
+        var i = 0;
+        foreach (var id in CatalogRules.MatchIds(device))
+        {
+            if (string.Equals(id, hardwareId, StringComparison.OrdinalIgnoreCase)) return i;
+            i++;
+        }
         return int.MaxValue;
     }
 
