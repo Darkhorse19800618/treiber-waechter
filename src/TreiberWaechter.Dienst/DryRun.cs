@@ -14,6 +14,11 @@ internal static class DryRun
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Console.WriteLine("Treiber-Wächter Testlauf (es wird nichts installiert)");
         Console.WriteLine(new string('-', 60));
+        var build = Environment.OSVersion.Version.Build;
+        Console.WriteLine($"Windows-Build {build}");
+        if (build < 19045)
+            Console.WriteLine("Achtung: Für die Installation braucht der Treiber-Wächter Windows 10 Version 22H2 (Build 19045) oder Windows 11. " +
+                              "Bitte zuerst Windows über Windows Update aktualisieren.");
 
         var temp = Directory.CreateTempSubdirectory("treiberwaechter-test").FullName;
         try
@@ -40,7 +45,8 @@ internal static class DryRun
                 .Where(d => d.Driver?.Provider is not { } p || !p.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(d => d.DeviceClass)
                 .Select(d => $"{d.DeviceClass}\t{d.Driver?.Version ?? "-"}\t{string.Join(" | ", d.HardwareIds.Take(3))}");
-            File.WriteAllLines(idFile, idLines);
+            // Erste Zeile: Windows-Build, damit klar ist, für welche Windows-Version Treiber gesucht werden.
+            File.WriteAllLines(idFile, idLines.Prepend($"# Windows-Build {Environment.OSVersion.Version.Build}"));
             Console.WriteLine();
             Console.WriteLine($"Gerätekennungen gespeichert: {idFile}");
 
