@@ -95,8 +95,10 @@ public static class CatalogRules
         foreach (var entry in catalog.Entries)
         {
             // Nur genaue Hardware-IDs, keine allgemeinen kompatiblen IDs: sonst passte ein Eintrag auf viele fremde Geräte.
-            var matching = devices.Select(d => (Device: d, Id: entry.HardwareIds.FirstOrDefault(h => d.HardwareIds.Contains(h, StringComparer.OrdinalIgnoreCase))))
-                .Where(x => x.Id is not null).ToList();
+            // Je Gerät zählt seine genaueste ID, die in der INF steht.
+            var ids = new HashSet<string>(entry.HardwareIds, StringComparer.OrdinalIgnoreCase);
+            var matching = devices.Select(d => (Device: d, Id: d.HardwareIds.FirstOrDefault(ids.Contains)))
+                .Where(x => x.Id is not null && !IsMeantForOtherSubsystems(x.Id, ids)).ToList();
             if (matching.Count == 0) continue;
             if (Validate(entry, osBuild, blocked) is { } problem)
             {
@@ -120,6 +122,19 @@ public static class CatalogRules
             }
         }
         return offers;
+    }
+
+    /// <summary>
+    /// Ein Paket, das eine Chip-ID nur für bestimmte Baugruppen anderer Hersteller nennt (SUBSYS_…), ist für deren
+    /// Geräte angepasst, zum Beispiel ein Dell-Soundtreiber. Passt es auf dieses Gerät nur über die allgemeine Chip-ID,
+    /// wird es nicht angeboten.
+    /// </summary>
+    public static bool IsMeantForOtherSubsystems(string matchedId, ISet<string> entryIds)
+    {
+        if (matchedId.Contains("&SUBSYS_", StringComparison.OrdinalIgnoreCase)) return false;
+        var rev = matchedId.IndexOf("&REV_", StringComparison.OrdinalIgnoreCase);
+        var chip = (rev >= 0 ? matchedId[..rev] : matchedId) + "&SUBSYS_";
+        return entryIds.Any(h => h.StartsWith(chip, StringComparison.OrdinalIgnoreCase));
     }
 }
 

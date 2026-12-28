@@ -119,3 +119,23 @@ public class UpdateCatalogParserTests
     public void Download_host_is_on_the_client_allowlist() =>
         Assert.True(TreiberWaechter.Core.CatalogRules.IsAllowedUrl("https://catalog.s.download.windowsupdate.com/d/msdownload/x.cab"));
 }
+
+public class DeviceIdQueryTests
+{
+    [Fact]
+    public void Device_file_lines_become_search_terms()
+    {
+        string[] lines =
+        [
+            "Display\t32.0.16.2147\tPCI\\VEN_10DE&DEV_2504&SUBSYS_40741458&REV_A1 | PCI\\VEN_10DE&DEV_2504&SUBSYS_40741458 | PCI\\VEN_10DE&DEV_2504&CC_030000",
+            "MEDIA\t6.0.9600.1\tHDAUDIO\\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_1462EC56&REV_1001 | HDAUDIO\\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_1462EC56",
+            "Net\t1.0\tUSB\\VID_2357&PID_013F&REV_0200 | USB\\VID_2357&PID_013F",
+            "System\t2.2\tACPI\\VEN_AMDI&DEV_0030 | ACPI\\AMDI0030 | *AMDI0030",
+            "System\t10.0\tACPI\\VEN_PNP&DEV_0A08 | ACPI\\PNP0A08 | *PNP0A08",
+            "\t-\tLOGITECH_RAW_PDO",
+        ];
+        Assert.Equal(
+            ["VEN_10DE&DEV_2504&SUBSYS_40741458", "VEN_10DE&DEV_2504", "VEN_10EC&DEV_0897&SUBSYS_1462EC56", "VEN_10EC&DEV_0897", "VID_2357&PID_013F", "AMDI0030"],
+            DeviceIdQueries.FromFile(lines));
+    }
+}

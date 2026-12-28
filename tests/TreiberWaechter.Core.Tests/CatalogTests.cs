@@ -9,19 +9,19 @@ public class CatalogTests
 {
     private static readonly DateTime Now = new(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc);
 
-    private static CatalogEntry Entry(string url = "https://us.download.nvidia.com/Windows/566.36/pkg.zip") => new()
+    internal static CatalogEntry Entry(string url = "https://us.download.nvidia.com/Windows/566.36/pkg.zip") => new()
     {
         Id = "nvidia-display-32.0.15.6636", Vendor = "NVIDIA", Title = "NVIDIA Grafiktreiber 566.36",
         HardwareIds = ["PCI\\VEN_10DE&DEV_2504"], DriverVersion = "32.0.15.6636", DriverDate = new DateTime(2026, 12, 1),
         PublishedUtc = new DateTime(2026, 12, 2), Url = url, Sha256 = new string('a', 64), Size = 100, InfPath = "Display.Driver/nv_dispi.inf",
     };
 
-    private static DriverCatalog Catalog(params CatalogEntry[] entries) => new()
+    internal static DriverCatalog Catalog(params CatalogEntry[] entries) => new()
     {
         CreatedUtc = Now.AddHours(-1), ExpiresUtc = Now.AddDays(14), Entries = entries.ToList(),
     };
 
-    private static readonly DeviceInfo Gpu = new()
+    internal static readonly DeviceInfo Gpu = new()
     {
         InstanceId = "PCI\\VEN_10DE&DEV_2504\\4&1", Name = "NVIDIA GeForce RTX 3060", DeviceClass = "Display",
         HardwareIds = ["PCI\\VEN_10DE&DEV_2504&SUBSYS_397D1462&REV_A1", "PCI\\VEN_10DE&DEV_2504"],
@@ -138,5 +138,27 @@ public class CatalogMatchingTests
         };
         var catalog = new DriverCatalog { Entries = [entry], ExpiresUtc = DateTime.UtcNow.AddDays(1) };
         Assert.Empty(CatalogRules.ToOffers("hersteller", catalog, [device], 26100));
+    }
+
+    [Fact]
+    public void Package_for_other_subsystems_is_not_offered_via_chip_id()
+    {
+        // Ein Dell-Paket nennt den Chip allgemein und dazu nur Dell-Baugruppen.
+        var dell = CatalogTests.Entry() with { HardwareIds = ["PCI\\VEN_10DE&DEV_2504", "PCI\\VEN_10DE&DEV_2504&SUBSYS_0A5B1028"] };
+        Assert.Empty(CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(dell), [CatalogTests.Gpu], 26100));
+
+        // Nennt es die Baugruppe dieses PCs, passt es über die genauere ID.
+        var msi = dell with { HardwareIds = [.. dell.HardwareIds, "PCI\\VEN_10DE&DEV_2504&SUBSYS_397D1462&REV_A1"] };
+        Assert.Equal("PCI\\VEN_10DE&DEV_2504&SUBSYS_397D1462&REV_A1", Assert.Single(CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(msi), [CatalogTests.Gpu], 26100)).HardwareId);
+    }
+
+    [Fact]
+    public void More_specific_hardware_id_wins()
+    {
+        var device = CatalogTests.Gpu with { Driver = new InstalledDriver { Version = "31.0.15.1000", Date = new DateTime(2025, 1, 1) } };
+        var generic = CatalogTests.Entry() with { Id = "allgemein", DriverDate = new DateTime(2026, 12, 10) };
+        var specific = CatalogTests.Entry() with { Id = "baugruppe", HardwareIds = ["PCI\\VEN_10DE&DEV_2504&SUBSYS_397D1462&REV_A1"], DriverDate = new DateTime(2026, 11, 1) };
+        var offers = CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(generic, specific), [device], 26100);
+        Assert.Equal("baugruppe", UpdatePlanner.PickBest(device, offers, _ => 1)!.OfferId);
     }
 }

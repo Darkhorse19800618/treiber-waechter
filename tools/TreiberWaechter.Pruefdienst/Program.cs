@@ -7,6 +7,7 @@ using TreiberWaechter.Pruefdienst;
 
 // Prüfdienst: erstellt die signierte Treiberliste für den Treiber-Wächter.
 // Aufruf: TreiberWaechter.Pruefdienst <suchbegriffe.json> <ausgabeordner> [vorherige-treiberliste.json]
+// Zusätzlich werden die Gerätekennungsdateien im Ordner "geraete" neben suchbegriffe.json gelesen (vom Testlauf weiterer PCs).
 // Der private Schlüssel kommt aus der Umgebungsvariable TW_SIGNING_KEY (PEM, ECDSA P-256).
 
 if (args.Length < 2)
@@ -28,10 +29,34 @@ if (!OperatingSystem.IsWindows())
 }
 
 var queries = JsonSerializer.Deserialize<List<SearchTerm>>(File.ReadAllText(args[0]), Json.Options) ?? [];
+var deviceDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0]))!, "geraete");
+if (Directory.Exists(deviceDir))
+{
+    foreach (var file in Directory.EnumerateFiles(deviceDir, "*.txt").Order())
+        foreach (var q in DeviceIdQueries.FromFile(File.ReadLines(file)))
+            if (!queries.Any(t => string.Equals(t.Query, q, StringComparison.OrdinalIgnoreCase)))
+                queries.Add(new SearchTerm(q, null, q.Contains("&SUBSYS_") ? 3 : 2));
+}
 var output = Directory.CreateDirectory(args[1]).FullName;
 var previous = args.Length > 2 && File.Exists(args[2])
     ? JsonSerializer.Deserialize<DriverCatalog>(File.ReadAllBytes(args[2]), Json.Options)
     : null;
+// Pakete, die schon einmal geprüft wurden und nichts Brauchbares enthielten, nicht jeden Tag neu laden.
+var emptyFile = args.Length > 2 ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[2]))!, "vorherige-geprueft.json") : "";
+var knownEmpty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+try
+{
+    if (File.Exists(emptyFile) && new FileInfo(emptyFile).Length > 0)
+        knownEmpty.UnionWith(JsonSerializer.Deserialize<List<string>>(File.ReadAllText(emptyFile), Json.Options) ?? []);
+}
+catch (JsonException) { }
+var stillEmpty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+// Der erste Lauf mit vielen neuen Suchbegriffen lädt viele Gigabyte. Nach dieser Zeit werden keine neuen Pakete mehr
+// geladen, damit die Liste trotzdem veröffentlicht wird; der nächste Lauf macht dort weiter.
+var budget = TimeSpan.FromMinutes(int.TryParse(Environment.GetEnvironmentVariable("TW_ZEITBUDGET_MINUTEN"), out var minutes) ? minutes : 200);
+var started = Stopwatch.StartNew();
+var postponed = 0;
+var checkedThisRun = new Dictionary<string, List<CatalogEntry>>(StringComparer.OrdinalIgnoreCase);
 
 using var http = new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All }) { Timeout = TimeSpan.FromMinutes(20) };
 http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter-Pruefdienst", "1.0"));
@@ -42,15 +67,17 @@ var now = DateTime.UtcNow;
 var entries = new List<CatalogEntry>();
 var report = new List<string> { "| Suche | Ergebnis |", "|---|---|" };
 var failures = 0;
+var downloaded = 0;
 
 foreach (var term in queries)
 {
     try
     {
-        var hits = (await client.SearchAsync(term.Query, CancellationToken.None))
+        var hits = (await SearchWithRetryAsync(term.Query))
             .Where(h => h.Classification.Contains("Driver", StringComparison.OrdinalIgnoreCase))
             .Where(h => h.Products.Contains("Windows 11", StringComparison.OrdinalIgnoreCase) || h.Products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase))
             .Where(h => !h.Title.Contains("ARM64", StringComparison.OrdinalIgnoreCase))
+            .Where(h => h.LastUpdated is null || h.LastUpdated > now.AddYears(-2))
             .OrderByDescending(h => h.LastUpdated)
             .Take(term.MaxResults)
             .ToList();
@@ -58,17 +85,32 @@ foreach (var term in queries)
         var added = 0;
         foreach (var hit in hits)
         {
-            // Bereits geprüfte Pakete aus der letzten Liste übernehmen, statt sie jeden Tag neu zu laden.
-            var known = previous?.Entries.Where(e => e.Id.StartsWith($"muc2-{hit.UpdateId}-", StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
-            if (known.Count > 0)
+            if (checkedThisRun.TryGetValue(hit.UpdateId, out var done))
             {
-                entries.AddRange(known);
-                added += known.Count;
+                added += done.Count;
                 continue;
             }
-            var checkedEntries = await CheckPackageAsync(hit, term);
-            entries.AddRange(checkedEntries);
-            added += checkedEntries.Count;
+            if (knownEmpty.Contains(hit.UpdateId))
+            {
+                stillEmpty.Add(hit.UpdateId);
+                continue;
+            }
+            // Bereits geprüfte Pakete aus der letzten Liste übernehmen, statt sie jeden Tag neu zu laden.
+            var found = previous?.Entries.Where(e => e.Id.StartsWith($"muc2-{hit.UpdateId}-", StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
+            if (found.Count == 0 && started.Elapsed > budget)
+            {
+                postponed++;
+                continue;
+            }
+            if (found.Count == 0)
+            {
+                found = await CheckPackageAsync(hit, term);
+                downloaded++;
+                if (found.Count == 0) stillEmpty.Add(hit.UpdateId);
+            }
+            checkedThisRun[hit.UpdateId] = found;
+            entries.AddRange(found);
+            added += found.Count;
         }
         report.Add($"| {term.Query} | {hits.Count} Treffer, {added} geprüfte Treiber |");
     }
@@ -81,6 +123,8 @@ foreach (var term in queries)
 }
 
 // Doppelte (gleiches Paket, gleiche INF; der Katalog führt dasselbe Paket oft für mehrere Windows-Versionen) entfernen, ältere als 2 Jahre weglassen.
+// Auch übernommene Einträge aus älteren Listen ohne diese Regel bereinigen.
+entries = entries.Select(e => e with { HardwareIds = OnlyMatchingSubsystems(e.HardwareIds) }).Where(e => e.HardwareIds.Count > 0).ToList();
 entries = entries.GroupBy(e => (e.Sha256, e.InfPath.ToLowerInvariant())).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-2)).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
 
 var catalog = new DriverCatalog
@@ -100,10 +144,12 @@ using (var key = ECDsa.Create())
     await File.WriteAllBytesAsync(Path.Combine(output, "treiberliste.json"), bytes);
     await File.WriteAllTextAsync(Path.Combine(output, "treiberliste.json.sig"), Convert.ToBase64String(signature));
 }
+await File.WriteAllTextAsync(Path.Combine(output, "geprueft.json"), JsonSerializer.Serialize(stillEmpty.Order(StringComparer.OrdinalIgnoreCase), Json.Options));
 
 string publicPem;
 using (var k = ECDsa.Create()) { k.ImportFromPem(keyPem); publicPem = k.ExportSubjectPublicKeyInfoPem(); }
-report.Insert(0, $"## Treiberliste vom {now:yyyy-MM-dd HH:mm} UTC: {entries.Count} Treiber\n");
+report.Insert(0, $"## Treiberliste vom {now:yyyy-MM-dd HH:mm} UTC: {entries.Count} Treiber, {bytes.Length / 1024} KB\n\n" +
+                 $"{queries.Count} Suchen, {downloaded} Pakete neu geladen, {stillEmpty.Count} Pakete ohne brauchbaren Treiber übersprungen, {postponed} aus Zeitgründen auf den nächsten Lauf verschoben.\n");
 // Der öffentliche Schlüssel ist nicht geheim. So lässt sich prüfen, ob er zum eingebauten passt.
 report.Add($"\nÖffentlicher Schlüssel des Secrets:\n```\n{publicPem}\n```");
 var summary = string.Join('\n', report);
@@ -124,55 +170,84 @@ async Task<List<CatalogEntry>> CheckPackageAsync(CatalogHit hit, SearchTerm term
     foreach (var url in urls)
     {
         var dir = Directory.CreateDirectory(Path.Combine(work, Guid.NewGuid().ToString("N")[..8])).FullName;
-        var cab = Path.Combine(dir, "paket.cab");
-        await using (var file = File.Create(cab))
-        await using (var body = await http.GetStreamAsync(url))
-            await body.CopyToAsync(file);
-        string sha;
-        await using (var stream = File.OpenRead(cab))
-            sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream));
-        var size = new FileInfo(cab).Length;
-
-        var extracted = Path.Combine(dir, "x");
-        Directory.CreateDirectory(extracted);
-        var (exit, text) = Run("expand.exe", $"\"{cab}\" -F:* \"{extracted}\"");
-        if (exit != 0) throw new InvalidOperationException($"Entpacken fehlgeschlagen: {text}");
-
-        foreach (var infPath in Directory.EnumerateFiles(extracted, "*.inf", SearchOption.AllDirectories))
-        {
-            var inf = InfParser.Parse(InfParser.ReadFile(infPath));
-            if (inf.HardwareIds.Count == 0 || inf.DriverDate is null || DriverVersion.Parse(inf.DriverVersion) is null) continue;
-            // Erweiterungs- und Software-INFs ersetzen nicht den Gerätetreiber; die Version des Geräts ändert sich
-            // dadurch nicht, und das Programm würde sie immer wieder anbieten.
-            if (inf.Class is { } cls && (cls.Equals("Extension", StringComparison.OrdinalIgnoreCase) || cls.Equals("SoftwareComponent", StringComparison.OrdinalIgnoreCase)))
-                continue;
-            var cat = inf.CatalogFile is null ? null : Path.Combine(Path.GetDirectoryName(infPath)!, inf.CatalogFile);
-            // Nur von Microsoft geprüfte Treiber (WHQL-Signatur) kommen auf die Liste.
-            if (cat is null || !File.Exists(cat) || !IsWhqlSigned(cat))
-            {
-                Console.WriteLine($"Verworfen (keine gültige WHQL-Signatur): {hit.Title} / {Path.GetFileName(infPath)}");
-                continue;
-            }
-            var relative = Path.GetRelativePath(extracted, infPath).Replace('\\', '/');
-            result.Add(new CatalogEntry
-            {
-                Id = $"muc2-{hit.UpdateId}-{Path.GetFileNameWithoutExtension(infPath).ToLowerInvariant()}",
-                Vendor = term.Vendor ?? inf.Provider ?? "Unbekannt",
-                Title = hit.Title,
-                HardwareIds = inf.HardwareIds,
-                DriverVersion = inf.DriverVersion!,
-                DriverDate = inf.DriverDate.Value,
-                PublishedUtc = hit.LastUpdated ?? now,
-                Url = url,
-                Sha256 = sha,
-                Size = size,
-                PackageType = "cab",
-                InfPath = relative,
-                MinOsBuild = hit.Products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase) ? 19045 : 22000,
-            });
-        }
+        try { await CheckCabAsync(url, dir, hit, term, result); }
+        // Große Pakete (Grafiktreiber) sofort löschen, sonst läuft die Platte des Runners voll.
+        finally { try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }
     return result;
+}
+
+async Task CheckCabAsync(string url, string dir, CatalogHit hit, SearchTerm term, List<CatalogEntry> result)
+{
+    var cab = Path.Combine(dir, "paket.cab");
+    await using (var file = File.Create(cab))
+    await using (var body = await http.GetStreamAsync(url))
+        await body.CopyToAsync(file);
+    string sha;
+    await using (var stream = File.OpenRead(cab))
+        sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream));
+    var size = new FileInfo(cab).Length;
+
+    var extracted = Path.Combine(dir, "x");
+    Directory.CreateDirectory(extracted);
+    var (exit, text) = Run("expand.exe", $"\"{cab}\" -F:* \"{extracted}\"");
+    if (exit != 0) throw new InvalidOperationException($"Entpacken fehlgeschlagen: {text}");
+
+    foreach (var infPath in Directory.EnumerateFiles(extracted, "*.inf", SearchOption.AllDirectories))
+    {
+        var inf = InfParser.Parse(InfParser.ReadFile(infPath));
+        if (inf.HardwareIds.Count == 0 || inf.DriverDate is null || DriverVersion.Parse(inf.DriverVersion) is null) continue;
+        // Erweiterungs- und Software-INFs ersetzen nicht den Gerätetreiber; die Version des Geräts ändert sich
+        // dadurch nicht, und das Programm würde sie immer wieder anbieten.
+        if (inf.Class is { } cls && (cls.Equals("Extension", StringComparison.OrdinalIgnoreCase) || cls.Equals("SoftwareComponent", StringComparison.OrdinalIgnoreCase)))
+            continue;
+        var cat = inf.CatalogFile is null ? null : Path.Combine(Path.GetDirectoryName(infPath)!, inf.CatalogFile);
+        // Nur von Microsoft geprüfte Treiber (WHQL-Signatur) kommen auf die Liste.
+        if (cat is null || !File.Exists(cat) || !IsWhqlSigned(cat))
+        {
+            Console.WriteLine($"Verworfen (keine gültige WHQL-Signatur): {hit.Title} / {Path.GetFileName(infPath)}");
+            continue;
+        }
+        // Allgemeine Chip-IDs aus Paketen streichen, die für bestimmte Baugruppen angepasst sind (z. B. Dell-Soundtreiber).
+        // So passen sie auch bei älteren Programmversionen nur auf genau diese Baugruppen.
+        var hardwareIds = OnlyMatchingSubsystems(inf.HardwareIds);
+        if (hardwareIds.Count == 0) continue;
+        var relative = Path.GetRelativePath(extracted, infPath).Replace('\\', '/');
+        result.Add(new CatalogEntry
+        {
+            Id = $"muc2-{hit.UpdateId}-{Path.GetFileNameWithoutExtension(infPath).ToLowerInvariant()}",
+            Vendor = term.Vendor ?? inf.Provider ?? "Unbekannt",
+            Title = hit.Title,
+            HardwareIds = hardwareIds,
+            DriverVersion = inf.DriverVersion!,
+            DriverDate = inf.DriverDate.Value,
+            PublishedUtc = hit.LastUpdated ?? now,
+            Url = url,
+            Sha256 = sha,
+            Size = size,
+            PackageType = "cab",
+            InfPath = relative,
+            MinOsBuild = hit.Products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase) ? 19045 : 22000,
+        });
+    }
+}
+
+async Task<List<CatalogHit>> SearchWithRetryAsync(string query)
+{
+    // Den Katalog nicht mit Anfragen überhäufen; bei einem Fehler einmal nach kurzer Pause wiederholen.
+    await Task.Delay(500);
+    try { return await client.SearchAsync(query, CancellationToken.None); }
+    catch (HttpRequestException)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(10));
+        return await client.SearchAsync(query, CancellationToken.None);
+    }
+}
+
+static List<string> OnlyMatchingSubsystems(List<string> ids)
+{
+    var set = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+    return ids.Where(h => !CatalogRules.IsMeantForOtherSubsystems(h, set)).ToList();
 }
 
 static bool IsWhqlSigned(string catalogFile)

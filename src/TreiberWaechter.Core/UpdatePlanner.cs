@@ -58,9 +58,18 @@ public static class UpdatePlanner
             .Where(o => device.Matches(o.HardwareId))
             .Where(o => DriverVersion.IsNewer(o, device.Driver))
             .OrderBy(o => sourceRank(o.SourceId))
+            // Wie Windows: ein Treiber für die genauere Hardware-ID geht vor (Baugruppe vor allgemeinem Chip).
+            .ThenBy(o => Specificity(device, o.HardwareId))
             .ThenByDescending(o => o.DriverDate ?? DateTime.MinValue)
             .ThenByDescending(o => DriverVersion.Parse(o.DriverVersion) ?? new Version(0, 0))
             .FirstOrDefault();
+    }
+
+    private static int Specificity(DeviceInfo device, string hardwareId)
+    {
+        for (var i = 0; i < device.HardwareIds.Count; i++)
+            if (string.Equals(device.HardwareIds[i], hardwareId, StringComparison.OrdinalIgnoreCase)) return i;
+        return int.MaxValue;
     }
 
     public static DeviceState StateFor(DeviceInfo device, UpdateDecision? decision, Settings settings)
