@@ -280,6 +280,27 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Approved_install_on_battery_shows_reason_and_resumes()
+    {
+        _state.Save(new EngineState());
+        _engine.Approve("wu:U1");
+        _conditions.Snapshot = new SystemSnapshot { OnBattery = true, BatteryPercent = 80 };
+        await _engine.RunCycleAsync(true, CancellationToken.None);
+
+        Assert.Empty(_source.Installed);
+        Assert.True(_engine.InstallsDeferred);
+        Assert.False(_engine.CanInstallNow());
+        Assert.Equal("Akkubetrieb.", _engine.Status.InstallWaitReason);
+        Assert.Contains("Akkubetrieb", _engine.Status.Devices.Single().Note);
+
+        _conditions.Snapshot = new SystemSnapshot();
+        Assert.True(_engine.CanInstallNow());
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Single(_source.Installed);
+        Assert.False(_engine.InstallsDeferred);
+    }
+
+    [Fact]
     public async Task Approval_mode_waits_for_click()
     {
         _settings.Save(new Settings { Mode = UpdateMode.NachFreigabe });

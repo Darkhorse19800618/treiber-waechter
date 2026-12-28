@@ -24,6 +24,11 @@ public sealed class UpdateEngine
 
     private volatile StatusDto _status = new();
     private volatile string? _activity;
+    // Fortschritt der laufenden Installationen in Prozent (null = kein Fortschritt messbar).
+    private volatile int _progress = -1;
+    private int _itemIndex, _itemTotal;
+    // Warum freigegebene oder fällige Installationen gerade warten (Akku, Vollbild …), sonst null.
+    private volatile string? _deferredReason;
 
     public UpdateEngine(
         IDeviceInventory inventory,
@@ -60,6 +65,8 @@ public sealed class UpdateEngine
     {
         IsBusy = _gate.CurrentCount == 0,
         Activity = _activity,
+        ProgressPercent = _progress >= 0 ? _progress : null,
+        InstallWaitReason = _deferredReason,
         LastCheckUtc = State.LastCheckUtc,
         LastCheckResult = State.LastCheckResult,
         NextCheckUtc = NextCheckUtc(),
@@ -84,9 +91,16 @@ public sealed class UpdateEngine
         finally
         {
             _activity = null;
+            _progress = -1;
             _gate.Release();
         }
     }
+
+    /// <summary>Es warten Installationen, weil der PC gerade nicht passt (Akku, Vollbild, hohe Last).</summary>
+    public bool InstallsDeferred => _deferredReason is not null;
+
+    /// <summary>Darf jetzt installiert werden? Damit startet der Dienst wartende Installationen von selbst.</summary>
+    public bool CanInstallNow() => ConditionsGuard.CanInstall(_conditions.Read(), Settings).Allowed;
 
     private async Task<string> RunCycleCoreAsync(bool manual, CancellationToken ct)
     {
@@ -149,6 +163,10 @@ public sealed class UpdateEngine
         var failed = 0;
         var waiting = 0;
         var restorePointDone = false;
+        var deferred = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _deferredReason = null;
+        _itemIndex = 0;
+        _itemTotal = Math.Max(1, plan.Count(p => p.Decision.Kind == DecisionKind.Installieren));
 
         if (DryRun)
         {
@@ -184,6 +202,8 @@ public sealed class UpdateEngine
             if (!canInstall)
             {
                 _log($"Installation verschoben: {reason}");
+                _deferredReason = reason;
+                deferred.Add(device.InstanceId);
                 waiting++;
                 continue;
             }
@@ -207,6 +227,13 @@ public sealed class UpdateEngine
             var source = _sources.First(s => s.Id == offer.SourceId);
             if (await InstallOneAsync(device, offer, source, ct)) installed++;
             else failed++;
+            _itemIndex++;
+        }
+
+        if (deferred.Count > 0)
+        {
+            var note = $"Wartet: {_deferredReason} Die Installation startet von selbst, sobald das vorbei ist.";
+            _status = _status with { Devices = _status.Devices.Select(d => deferred.Contains(d.InstanceId) ? d with { Note = note } : d).ToList() };
         }
 
         var summary = (installed, failed, waiting) switch
@@ -216,7 +243,7 @@ public sealed class UpdateEngine
             {
                 installed > 0 ? $"{installed} installiert" : null,
                 failed > 0 ? $"{failed} fehlgeschlagen" : null,
-                waiting > 0 ? $"{waiting} wartend" : null,
+                waiting > 0 ? (_deferredReason is { } why ? $"{waiting} wartend ({why.TrimEnd('.')})" : $"{waiting} wartend") : null,
             }.Where(s => s is not null)) + ".",
         };
 
@@ -227,7 +254,8 @@ public sealed class UpdateEngine
     private async Task<bool> InstallOneAsync(DeviceInfo device, DriverOffer offer, IDriverSource source, CancellationToken ct)
     {
         var oldVersion = device.Driver?.Version;
-        Activity($"Sichere Treiber für {device.Name} …");
+        Activity($"{Step()}Sichere Treiber für {device.Name} …");
+        Progress(0.1);
 
         BackupRecord? backup = null;
         if (device.Driver is not null)
@@ -242,7 +270,8 @@ public sealed class UpdateEngine
             }
         }
 
-        Activity($"Installiere {offer.Title} …");
+        Activity($"{Step()}Installiere {offer.Title} … (der Bildschirm kann kurz flackern)");
+        Progress(0.3);
         _log($"Installiere {offer.Title} für {device.Name} ({oldVersion} -> {offer.DriverVersion})");
         InstallOutcome outcome;
         try
@@ -295,7 +324,8 @@ public sealed class UpdateEngine
             return true;
         }
 
-        Activity($"Prüfe {device.Name} …");
+        Activity($"{Step()}Prüfe {device.Name} …");
+        Progress(0.85);
         await Task.Delay(_verifyDelay, _time, ct);
         return await VerifyAsync(pending, ct);
     }
@@ -629,7 +659,7 @@ public sealed class UpdateEngine
         OfferTitle = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Title,
         OfferVersion = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.DriverVersion,
         OfferDate = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.DriverDate,
-        Note = decision?.Kind == DecisionKind.Uebersprungen ? null : decision?.Reason,
+        Note = decision?.Kind == DecisionKind.Uebersprungen || decision is null ? (d.HasProblem ? ProblemCodes.Describe(d.ProblemCode) : null) : decision.Reason,
     };
 
     private HistoryEntry Entry(HistoryKind kind, DeviceInfo device, DriverOffer offer, string message) => new()
@@ -651,6 +681,11 @@ public sealed class UpdateEngine
     }
 
     private int RankOf(string sourceId) => _sources.FirstOrDefault(s => s.Id == sourceId)?.Rank ?? int.MaxValue;
+
+    private string Step() => _itemTotal > 1 ? $"Treiber {_itemIndex + 1} von {_itemTotal}: " : "";
+
+    private void Progress(double phase) =>
+        _progress = (int)Math.Round(100 * (Math.Min(_itemIndex, _itemTotal - 1) + phase) / _itemTotal);
 
     private void Activity(string text)
     {

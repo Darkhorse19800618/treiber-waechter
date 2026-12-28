@@ -21,6 +21,7 @@ public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, I
 {
     private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan DeferredPollInterval = TimeSpan.FromMinutes(2);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -41,10 +42,12 @@ public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, I
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            if (manual || engine.IsCheckDue())
+            // Wartende Installationen (Akku, Vollbild, hohe Last) starten von selbst, sobald es wieder passt.
+            var resume = engine.InstallsDeferred && engine.CanInstallNow();
+            if (manual || resume || engine.IsCheckDue())
                 await Safe(() => engine.RunCycleAsync(manual, stoppingToken), "Prüflauf");
 
-            manual = await trigger.WaitAsync(PollInterval, stoppingToken);
+            manual = await trigger.WaitAsync(engine.InstallsDeferred ? DeferredPollInterval : PollInterval, stoppingToken);
         }
     }
 

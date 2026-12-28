@@ -9,6 +9,10 @@ internal sealed class MainForm : Form
     private readonly Label _status = new() { AutoSize = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Button _checkNow = new() { Text = "Jetzt prüfen", AutoSize = true, Anchor = AnchorStyles.Right };
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
+    // Fortschrittsbalken: läuft, solange der Dienst sucht oder installiert. Beim Installieren zeigt er den Anteil.
+    private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 14, Visible = false, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
+    private readonly Label _activity = new() { Dock = DockStyle.Top, Height = 22, Visible = false, Padding = new Padding(10, 3, 8, 0) };
+    private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 10_000 };
 
     private readonly ListView _devices = NewList(("Gerät", 280), ("Art", 140), ("Installiert", 110), ("Datum", 85), ("Status", 140), ("Verfügbar", 110), ("Hinweis", 300));
     private readonly CheckBox _onlyAction = new() { Text = "Nur Geräte mit Handlungsbedarf", AutoSize = true, Checked = false };
@@ -50,7 +54,13 @@ internal sealed class MainForm : Form
         _tabs.TabPages.Add(settingsPage);
 
         Controls.Add(_tabs);
+        Controls.Add(_activity);
+        Controls.Add(_progress);
         Controls.Add(top);
+
+        // Solange das Fenster offen ist, regelmäßig nachfragen; während der Dienst arbeitet, alle 2 Sekunden.
+        _refresh.Tick += async (_, _) => { if (Visible && WindowState != FormWindowState.Minimized) await RefreshStatusAsync(); };
+        VisibleChanged += (_, _) => _refresh.Enabled = Visible;
 
         _checkNow.Click += async (_, _) => await Run(ServiceClient.SendAsync(Commands.CheckNow));
         _onlyAction.CheckedChanged += (_, _) => FillDevices();
@@ -97,9 +107,7 @@ internal sealed class MainForm : Form
         }
 
         _lastStatus = response.Data!.Value.Deserialize<StatusDto>(Json.Compact)!;
-        _checkNow.Enabled = !_lastStatus.IsBusy;
-        _status.ForeColor = SystemColors.ControlText;
-        _status.Text = StatusLine(_lastStatus);
+        ShowStatus(_lastStatus);
         FillDevices();
 
         switch (_tabs.SelectedIndex)
@@ -115,6 +123,45 @@ internal sealed class MainForm : Form
                 if (!_settings.Loaded) await _settings.LoadAsync(_lastStatus.Devices.Select(d => d.DeviceClass));
                 break;
         }
+    }
+
+    /// <summary>Nur Statuszeile, Fortschritt und Geräteliste auffrischen (für den Takt während eines Laufs).</summary>
+    private async Task RefreshStatusAsync()
+    {
+        var response = await ServiceClient.SendAsync(Commands.Status, null, TimeSpan.FromSeconds(5));
+        if (!response.Ok) return;
+        var wasBusy = _lastStatus?.IsBusy == true;
+        _lastStatus = response.Data!.Value.Deserialize<StatusDto>(Json.Compact)!;
+        ShowStatus(_lastStatus);
+        // Nach dem Ende eines Laufs alles neu laden, damit neue Versionen und der Verlauf sofort zu sehen sind.
+        if (wasBusy && !_lastStatus.IsBusy) await RefreshAllAsync();
+    }
+
+    private void ShowStatus(StatusDto s)
+    {
+        _checkNow.Enabled = !s.IsBusy;
+        _status.ForeColor = SystemColors.ControlText;
+        _status.Text = StatusLine(s);
+
+        _progress.Visible = s.IsBusy;
+        if (s.IsBusy)
+        {
+            if (s.ProgressPercent is { } p)
+            {
+                _progress.Style = ProgressBarStyle.Continuous;
+                _progress.Value = Math.Clamp(p, 0, 100);
+            }
+            else _progress.Style = ProgressBarStyle.Marquee;
+        }
+
+        // Unter dem Balken: was gerade passiert, oder warum Installationen warten.
+        var line = s.IsBusy ? s.Activity : s.InstallWaitReason is { } why
+            ? $"⏸ Installation wartet: {why} Sie startet von selbst, sobald das vorbei ist."
+            : null;
+        _activity.Text = line ?? "";
+        _activity.Visible = line is not null;
+        _activity.ForeColor = s.IsBusy ? SystemColors.ControlText : Color.FromArgb(150, 90, 0);
+        _refresh.Interval = s.IsBusy ? 2_000 : 10_000;
     }
 
     private static string StatusLine(StatusDto s)

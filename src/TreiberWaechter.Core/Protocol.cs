@@ -27,6 +27,10 @@ public sealed record StatusDto
     public DateTime? NextCheckUtc { get; init; }
     public bool IsBusy { get; init; }
     public string? Activity { get; init; }
+    /// <summary>Fortschritt der Installationen in Prozent, null wenn gerade nicht installiert wird.</summary>
+    public int? ProgressPercent { get; init; }
+    /// <summary>Warum Installationen gerade warten (z. B. „Akkubetrieb.“), sonst null.</summary>
+    public string? InstallWaitReason { get; init; }
     public int PendingReboots { get; init; }
     public string ServiceVersion { get; init; } = "";
     public List<DeviceStatusDto> Devices { get; init; } = [];
