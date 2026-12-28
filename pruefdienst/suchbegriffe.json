@@ -1,5 +1,8 @@
 [
+  { "query": "VEN_10DE&DEV_2504", "vendor": "NVIDIA", "maxResults": 3 },
+  { "query": "VEN_10DE&DEV_2503", "vendor": "NVIDIA", "maxResults": 3 },
   { "query": "NVIDIA - Display", "vendor": "NVIDIA", "maxResults": 4 },
+  { "query": "VEN_10EC&DEV_8168", "vendor": "Realtek", "maxResults": 3 },
   { "query": "Realtek - Net", "vendor": "Realtek", "maxResults": 4 },
   { "query": "Realtek - MEDIA", "vendor": "Realtek", "maxResults": 4 },
   { "query": "Advanced Micro Devices, Inc System", "vendor": "AMD", "maxResults": 6 },
