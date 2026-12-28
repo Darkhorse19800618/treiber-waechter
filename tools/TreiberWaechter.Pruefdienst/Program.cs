@@ -186,6 +186,11 @@ using (var key = ECDsa.Create())
     await File.WriteAllBytesAsync(Path.Combine(output, "treiberliste.json"), bytes);
     await File.WriteAllTextAsync(Path.Combine(output, "treiberliste.json.sig"), Convert.ToBase64String(signature));
 }
+// Pakete, die nach allen Filtern nichts zur Liste beitragen (zu alt, doppelt, nur fremde Baugruppen), ebenfalls merken,
+// sonst würden sie jeden Tag neu geladen.
+var finalIds = entries.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+foreach (var (updateId, found) in checkedThisRun)
+    if (!found.Any(e => finalIds.Contains(e.Id))) stillEmpty.Add(updateId);
 await File.WriteAllTextAsync(Path.Combine(output, "geprueft.json"), JsonSerializer.Serialize(stillEmpty.Order(StringComparer.OrdinalIgnoreCase), Json.Options));
 
 string publicPem;
