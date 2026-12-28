@@ -129,10 +129,16 @@ public sealed class UpdateEngine
         var plan = new List<(DeviceInfo Device, DriverOffer Offer, UpdateDecision Decision)>();
         var dtos = new List<DeviceStatusDto>();
 
+        // Erstfund je Angebot merken; ab da läuft die Wartezeit. Alte Einträge nach 60 Tagen vergessen.
+        var firstSeen = state.FirstSeenOffers.Where(kv => kv.Value > now.AddDays(-60))
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        foreach (var o in offers) firstSeen.TryAdd(o.Key, now);
+        _state.Update(s => s with { FirstSeenOffers = firstSeen });
+
         foreach (var device in devices.OrderBy(d => d.DeviceClass).ThenBy(d => d.Name))
         {
             var offer = UpdatePlanner.PickBest(device, offers.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)), RankOf);
-            var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved);
+            var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved, firstSeen.GetValueOrDefault(offer.Key));
             if (offer is not null && decision is not null) plan.Add((device, offer, decision));
             dtos.Add(ToDto(device, offer, decision, settings));
         }

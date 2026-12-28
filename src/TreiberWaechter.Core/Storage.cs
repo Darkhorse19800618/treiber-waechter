@@ -164,4 +164,6 @@ public sealed record EngineState
     public List<string> AnnouncedOffers { get; init; } = [];
     /// <summary>Zahl der fehlgeschlagenen Installationen je Angebot. Ab 3 Versuchen wird nicht mehr versucht.</summary>
     public Dictionary<string, int> FailedAttempts { get; init; } = [];
+    /// <summary>Wann ein Angebot (Quelle:ID) auf diesem PC zum ersten Mal gefunden wurde. Ab da läuft die Wartezeit.</summary>
+    public Dictionary<string, DateTime> FirstSeenOffers { get; init; } = [];
 }

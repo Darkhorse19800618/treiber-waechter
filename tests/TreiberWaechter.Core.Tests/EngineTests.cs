@@ -113,6 +113,8 @@ public sealed class EngineTests : IDisposable
         _state = new JsonFileStore<EngineState>(Path.Combine(_dir, "zustand.json"), () => new EngineState());
         _history = new HistoryStore(Path.Combine(_dir, "verlauf.jsonl"));
         _engine = new UpdateEngine(_inventory, [_source], _backup, _conditions, _settings, _state, _history, _time, TimeSpan.Zero);
+        // Die meisten Tests gehen von einem Treiber aus, der hier schon länger bekannt ist (Wartezeit vorbei).
+        _state.Save(new EngineState { FirstSeenOffers = new() { ["wu:U1"] = Now.UtcDateTime.AddDays(-30) } });
 
         _inventory.Devices.Add(new DeviceInfo
         {
@@ -251,6 +253,33 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Old_driver_found_for_the_first_time_waits_seven_days_but_can_be_approved()
+    {
+        _state.Save(new EngineState());
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Empty(_source.Installed);
+        Assert.Equal(DeviceState.Wartezeit, _engine.Status.Devices.Single().State);
+
+        _time.Advance(TimeSpan.FromDays(6));
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Empty(_source.Installed);
+
+        _engine.Approve("wu:U1");
+        await _engine.RunCycleAsync(true, CancellationToken.None);
+        Assert.Single(_source.Installed);
+    }
+
+    [Fact]
+    public async Task Old_driver_installs_automatically_seven_days_after_first_sighting()
+    {
+        _state.Save(new EngineState());
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        _time.Advance(TimeSpan.FromDays(7).Add(TimeSpan.FromMinutes(1)));
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Single(_source.Installed);
+    }
+
+    [Fact]
     public async Task Approval_mode_waits_for_click()
     {
         _settings.Save(new Settings { Mode = UpdateMode.NachFreigabe });
@@ -323,6 +352,7 @@ public sealed class EngineTests : IDisposable
     [Fact]
     public async Task Keeps_only_three_backups_per_device()
     {
+        _settings.Save(new Settings { WaitDays = 0 });
         for (var i = 2; i <= 6; i++)
         {
             _source.Offers.Clear();

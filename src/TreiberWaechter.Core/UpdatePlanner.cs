@@ -11,7 +11,8 @@ public static class UpdatePlanner
         DriverOffer offer,
         Settings settings,
         DateTime nowUtc,
-        IReadOnlySet<string> approvedOfferKeys)
+        IReadOnlySet<string> approvedOfferKeys,
+        DateTime? firstSeenUtc = null)
     {
         if (settings.IsDeviceExcluded(device.InstanceId))
             return new(DecisionKind.Uebersprungen, "Gerät ist von Updates ausgeschlossen.");
@@ -28,14 +29,16 @@ public static class UpdatePlanner
         var approved = approvedOfferKeys.Contains(offer.Key);
 
         // Die Wartezeit gilt nur für die automatische Installation. Wer ausdrücklich freigibt, entscheidet selbst.
+        // Sie läuft ab dem ersten Fund auf diesem PC, frühestens aber ab der Veröffentlichung des Treibers.
         if (!approved && settings.WaitDays > 0)
         {
-            var since = offer.PublishedAt ?? offer.DriverDate;
+            var since = new[] { offer.PublishedAt ?? offer.DriverDate, firstSeenUtc }.Max();
             if (since is null)
                 return new(DecisionKind.Zurueckgehalten, "Veröffentlichungsdatum unbekannt, daher keine automatische Installation.");
             var until = since.Value.AddDays(settings.WaitDays);
             if (until > nowUtc)
-                return new(DecisionKind.Zurueckgehalten, $"Wartezeit läuft bis {until.ToLocalTime():dd.MM.yyyy}.", until);
+                return new(DecisionKind.Zurueckgehalten,
+                    $"Automatische Installation ab {until.ToLocalTime():dd.MM.yyyy HH:mm} Uhr, vorher über „Installieren“ selbst freigeben.", until);
         }
 
         if (approved) return new(DecisionKind.Installieren, "Vom Nutzer freigegeben.");

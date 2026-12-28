@@ -39,7 +39,7 @@ internal sealed class SettingsPanel : UserControl
 
         var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
         layout.Controls.Add(Row("Standard-Modus:", _mode));
-        layout.Controls.Add(Row("Neue Treiber erst installieren nach", _waitDays, new Label { Text = "Tagen (fehlerhafte Versionen fallen vorher auf)", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
+        layout.Controls.Add(Row("Neue Treiber erst installieren nach", _waitDays, new Label { Text = "Tagen nach dem ersten Fund (vorher über „Installieren“ selbst freigeben)", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
         layout.Controls.Add(Row("Prüfen alle", _interval, new Label { Text = "Stunden", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
         layout.Controls.Add(Row("Im Akkubetrieb nicht suchen unter", _battery, new Label { Text = "% Akku", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
         layout.Controls.Add(_restorePoint);

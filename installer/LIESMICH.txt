@@ -6,7 +6,8 @@ Was das Programm tut
 Treiber-Wächter hält die Gerätetreiber deines PCs im Hintergrund aktuell, auch für
 Drucker, Webcams, Gamepads und andere angeschlossene Geräte. Es sucht nur bei
 offiziellen Quellen (in dieser Version: Windows Update / Microsoft Update Catalog),
-wartet bei neuen Treibern 7 Tage, sichert vor jeder Installation den alten Treiber
+installiert einen gefundenen Treiber erst 7 Tage nach dem ersten Fund automatisch
+(vorher lässt er sich im Programm mit „Installieren“ selbst freigeben), sichert vor jeder Installation den alten Treiber
 und einen Wiederherstellungspunkt und setzt automatisch zurück, wenn ein Gerät
 nach dem Update nicht mehr läuft.
 
