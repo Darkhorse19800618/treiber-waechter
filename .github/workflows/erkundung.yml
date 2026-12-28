@@ -1,4 +1,4 @@
-# Vorübergehend: prüft, ob sich NVIDIA-Pakete mit dem Windows-eigenen tar.exe entpacken lassen.
+# Vorübergehend: Aufbau der Lenovo-, Dell- und HP-Treiberkataloge ansehen.
 name: Erkundung Herstellerquellen
 on:
   workflow_dispatch:
@@ -10,28 +10,34 @@ permissions:
 jobs:
   erkunden:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
-      - name: NVIDIA-Paket entpacken
+      - name: Kataloge ansehen
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          & "$env:windir\System32\tar.exe" --version
-          $url = 'https://us.download.nvidia.com/Windows/621.47/621.47-desktop-win10-win11-64bit-international-dch-whql.exe'
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          Invoke-WebRequest $url -OutFile nv.exe -UseBasicParsing
-          Write-Host "Download $((Get-Item nv.exe).Length) Bytes in $($sw.Elapsed)"
-          (Get-AuthenticodeSignature nv.exe) | Format-List Status, SignerCertificate
-          New-Item -ItemType Directory x | Out-Null
-          $sw.Restart()
-          & "$env:windir\System32\tar.exe" -xf nv.exe -C x Display.Driver HDAudio 2>&1 | Select-Object -First 20
-          Write-Host "tar Exit $LASTEXITCODE in $($sw.Elapsed)"
-          Get-ChildItem x -Recurse -Filter *.inf | ForEach-Object { Write-Host "$($_.FullName) $($_.Length)"; Select-String -Path $_.FullName -Pattern '^\s*DriverVer|^\s*CatalogFile' | ForEach-Object { $_.Line } }
-          $d = Get-ChildItem x\Display.Driver -ErrorAction SilentlyContinue
-          Write-Host "Display.Driver Dateien: $($d.Count), Groesse $(($d | Measure-Object Length -Sum).Sum)"
-          Select-String -Path x\Display.Driver\nv_dispi.inf -Pattern 'DEV_2504' | Select-Object -First 10 | ForEach-Object { $_.Line }
-          foreach ($cat in Get-ChildItem x -Recurse -Filter *.cat) { $s = Get-AuthenticodeSignature $cat.FullName; Write-Host "$($cat.Name): $($s.Status) $($s.SignerCertificate.Subject)" }
-          if (-not (Test-Path x\Display.Driver)) {
-            Write-Host 'tar ging nicht, Vergleich mit 7-Zip:'
-            & 'C:\Program Files\7-Zip\7z.exe' l nv.exe | Select-Object -First 40
+          function Get-Text($url) { try { (Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 60).Content } catch { "FEHLER $url : $($_.Exception.Message)" } }
+          Write-Host '===== Lenovo Paketbeschreibung'
+          Get-Text 'https://download.lenovo.com/pccbbs/mobiles/n27he01w_2_.xml'
+          Write-Host '===== Lenovo Grafik-Paketbeschreibung'
+          Get-Text 'https://download.lenovo.com/pccbbs/mobiles/n1fdz29w_2_.xml'
+          Write-Host '===== Lenovo Verbraucher-Modelle (Yoga 720, 920, Miix 520, IdeaPad 520, Yoga 730)'
+          foreach ($t in '81C3','80X6','81B6','80Y7','81CT','81DA','80YL','81JR','80XB') {
+            try { $r = Invoke-WebRequest "https://download.lenovo.com/catalog/${t}_Win10.xml" -UseBasicParsing -TimeoutSec 30; Write-Host "$t : $($r.StatusCode) $($r.Content.Length)" } catch { Write-Host "$t : $($_.Exception.Message)" }
           }
+          $cat = Get-Text 'https://download.lenovo.com/cdrt/td/catalogv2.xml'
+          Write-Host ('Yoga/IdeaPad/Miix in catalogv2: ' + ([regex]::Matches($cat, 'name="(Yoga|IdeaPad|Miix|Lenovo Yoga|Lenovo IdeaPad)[^"]*"') | ForEach-Object Value | Select-Object -First 20) -join ', ')
+          Write-Host '===== Dell Katalog'
+          Invoke-WebRequest 'https://downloads.dell.com/catalog/CatalogPC.cab' -OutFile dell.cab -UseBasicParsing
+          expand.exe dell.cab -F:* . | Out-Null
+          $x = Get-ChildItem *.xml | Select-Object -First 1
+          Write-Host "$($x.Name) $($x.Length)"
+          $txt = Get-Content $x.FullName -Raw -Encoding Unicode
+          if ($txt -notmatch '<SoftwareComponent') { $txt = Get-Content $x.FullName -Raw }
+          $i = $txt.IndexOf('<SoftwareComponent'); Write-Host $txt.Substring(0, 600); Write-Host $txt.Substring($i, 6000)
+          Write-Host '===== HP Plattformliste'
+          Invoke-WebRequest 'https://hpia.hpcloud.hp.com/ref/platformList.cab' -OutFile hp.cab -UseBasicParsing
+          New-Item -ItemType Directory hp | Out-Null; expand.exe hp.cab -F:* hp | Out-Null
+          Get-ChildItem hp | ForEach-Object { Write-Host $_.Name; (Get-Content $_.FullName -Raw).Substring(0, 1500) }
+          Write-Host '===== HP Referenz fuer ein Modell (8549, Win10 22H2)'
+          try { Invoke-WebRequest 'https://hpia.hpcloud.hp.com/ref/8549/8549_64_10.0.22h2.cab' -OutFile r.cab -UseBasicParsing; New-Item -ItemType Directory r | Out-Null; expand.exe r.cab -F:* r | Out-Null; Get-ChildItem r | ForEach-Object { Write-Host "$($_.Name) $($_.Length)"; $t = Get-Content $_.FullName -Raw; $j = $t.IndexOf('<Solution'); if ($j -lt 0) { $j = 0 }; $t.Substring($j, [Math]::Min(5000, $t.Length - $j)) } } catch { Write-Host "FEHLER $($_.Exception.Message)" }
