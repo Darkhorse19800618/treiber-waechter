@@ -37,12 +37,12 @@ internal static partial class DeviceIdQueries
             yield return acpi.Groups["id"].Value.ToUpperInvariant();
     }
 
-    [GeneratedRegex(@"^(?:PCI|HDAUDIO)\\(?:FUNC_[0-9A-F]{2}&)?(?<chip>VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4})(?:&SUBSYS_(?<sub>[0-9A-F]{8}))?", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:PCI|HDAUDIO|VIDEO)\\(?:FUNC_[0-9A-F]{2}&)?(?<chip>VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4})(?:&SUBSYS_(?<sub>[0-9A-F]{8}))?", RegexOptions.IgnoreCase)]
     private static partial Regex PciRegex();
 
     [GeneratedRegex(@"^(?:USB|HID)\\(?<chip>VID_[0-9A-F]{4}&PID_[0-9A-F]{4})", RegexOptions.IgnoreCase)]
     private static partial Regex UsbRegex();
 
-    [GeneratedRegex(@"^ACPI\\(?<id>[A-Z0-9]{4}[0-9A-F]{4})$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^ACPI\\(?<id>[A-Z]{3}[A-Z0-9]?[0-9A-F]{4})$", RegexOptions.IgnoreCase)]
     private static partial Regex AcpiRegex();
 }
