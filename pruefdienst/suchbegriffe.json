@@ -1,10 +1,17 @@
 [
   { "query": "VEN_10DE&DEV_2504", "vendor": "NVIDIA", "maxResults": 3 },
-  { "query": "VEN_10DE&DEV_2503", "vendor": "NVIDIA", "maxResults": 3 },
-  { "query": "NVIDIA - Display", "vendor": "NVIDIA", "maxResults": 4 },
+  { "query": "VEN_10DE&DEV_009F", "vendor": "NVIDIA", "maxResults": 2 },
+  { "query": "VEN_10EC&DEV_0897&SUBSYS_1462EC56", "vendor": "Realtek", "maxResults": 3 },
+  { "query": "VEN_10EC&DEV_0897", "vendor": "Realtek", "maxResults": 3 },
   { "query": "VEN_10EC&DEV_8168", "vendor": "Realtek", "maxResults": 3 },
-  { "query": "Realtek - Net", "vendor": "Realtek", "maxResults": 4 },
-  { "query": "Realtek - MEDIA", "vendor": "Realtek", "maxResults": 4 },
-  { "query": "Advanced Micro Devices, Inc System", "vendor": "AMD", "maxResults": 6 },
-  { "query": "TP-Link Systems Inc. Net", "vendor": "TP-Link", "maxResults": 6 }
+  { "query": "VID_2357&PID_013F", "vendor": "TP-Link", "maxResults": 3 },
+  { "query": "VEN_1022&DEV_790B", "vendor": "AMD", "maxResults": 3 },
+  { "query": "VEN_1022&DEV_1486", "vendor": "AMD", "maxResults": 3 },
+  { "query": "VEN_1022&DEV_1485", "vendor": "AMD", "maxResults": 3 },
+  { "query": "AMDI0030", "vendor": "AMD", "maxResults": 3 },
+  { "query": "AMDIF030", "vendor": "AMD", "maxResults": 3 },
+  { "query": "VID_046D&PID_C328", "vendor": "Logitech", "maxResults": 2 },
+  { "query": "VID_1A86&PID_7523", "vendor": "WCH", "maxResults": 2 },
+  { "query": "VID_1A86&PID_55D3", "vendor": "WCH", "maxResults": 2 },
+  { "query": "VID_1E0E&PID_9011", "vendor": "SIMCom", "maxResults": 2 }
 ]
