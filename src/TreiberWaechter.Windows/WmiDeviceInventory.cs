@@ -93,3 +93,25 @@ public sealed class WmiDeviceInventory : IDeviceInventory
         }
     }
 }
+
+/// <summary>Hersteller und Modell des PCs (für die Treiberkataloge von Lenovo, Dell und HP).</summary>
+public sealed record SystemModel(string? Manufacturer, string? Model, string? ProductName, string? ProductVersion, string? Sku, string? BaseBoard)
+{
+    public static SystemModel Read()
+    {
+        string? Get(string cls, string prop)
+        {
+            try
+            {
+                using var searcher = new System.Management.ManagementObjectSearcher($"SELECT {prop} FROM {cls}");
+                foreach (var mo in searcher.Get().Cast<System.Management.ManagementObject>())
+                    using (mo) return (mo[prop] as string)?.Trim();
+            }
+            catch (System.Management.ManagementException) { }
+            return null;
+        }
+        return new SystemModel(Get("Win32_ComputerSystem", "Manufacturer"), Get("Win32_ComputerSystem", "Model"),
+            Get("Win32_ComputerSystemProduct", "Name"), Get("Win32_ComputerSystemProduct", "Version"),
+            Get("Win32_ComputerSystem", "SystemSKUNumber"), Get("Win32_BaseBoard", "Product"));
+    }
+}

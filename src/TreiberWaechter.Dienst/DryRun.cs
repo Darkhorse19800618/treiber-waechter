@@ -46,7 +46,14 @@ internal static class DryRun
                 .OrderBy(d => d.DeviceClass)
                 .Select(d => $"{d.DeviceClass}\t{d.Driver?.Version ?? "-"}\t{string.Join(" | ", d.HardwareIds.Take(3))}");
             // Erste Zeile: Windows-Build, damit klar ist, für welche Windows-Version Treiber gesucht werden.
-            File.WriteAllLines(idFile, idLines.Prepend($"# Windows-Build {Environment.OSVersion.Version.Build}"));
+            var model = SystemModel.Read();
+            File.WriteAllLines(idFile, new[]
+            {
+                $"# Windows-Build {Environment.OSVersion.Version.Build}",
+                $"# PC-Hersteller: {model.Manufacturer}",
+                $"# Modell: {model.Model} | Produkt: {model.ProductName} | Version: {model.ProductVersion} | SKU: {model.Sku} | Mainboard: {model.BaseBoard}",
+            }.Concat(idLines));
+            Console.WriteLine($"PC: {model.Manufacturer} {model.Model} ({model.ProductName}, SKU {model.Sku})");
             Console.WriteLine();
             Console.WriteLine($"Gerätekennungen gespeichert: {idFile}");
 
