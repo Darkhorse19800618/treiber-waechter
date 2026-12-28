@@ -1,4 +1,4 @@
-# Vorübergehend: prüft, welche offiziellen Treiberquellen der Hersteller vom Runner aus erreichbar sind.
+# Vorübergehend: prüft, ob sich NVIDIA-Pakete mit dem Windows-eigenen tar.exe entpacken lassen.
 name: Erkundung Herstellerquellen
 on:
   workflow_dispatch:
@@ -10,34 +10,28 @@ permissions:
 jobs:
   erkunden:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - name: Quellen abfragen
+      - name: NVIDIA-Paket entpacken
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          function Probe($name, $url, $out) {
-            Write-Host "===== $name"
-            Write-Host $url
-            try {
-              $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60 -UserAgent 'TreiberWaechter-Pruefdienst/1.0' -OutFile $out -PassThru
-              Write-Host "Status $($r.StatusCode) Typ $($r.Headers['Content-Type']) Laenge $((Get-Item $out).Length)"
-              if ($out -notlike '*.cab') { Get-Content $out -Raw | Select-Object -First 1 | ForEach-Object { $_.Substring(0, [Math]::Min(3000, $_.Length)) } }
-            } catch { Write-Host "FEHLER: $($_.Exception.Message)" }
-          }
-          $q = '{"dIDa":["2504_10DE"],"osC":"10.0","osB":"19041","is6":"1","lg":"1033","iLp":"0","prvMd":"0","gcV":"3.25.1.27","gIsB":"0","dch":"1","upCRD":"0","isCRD":"0"}'
-          Probe 'NVIDIA nach Geraete-ID' ('https://gfwsl.geforce.com/nvidia_web_services/controller.gfeclientcontent.NG.php/com.nvidia.services.GFEClientContent_NG.getDispDrvrByDevid/' + [uri]::EscapeDataString($q)) nv1.json
-          Probe 'NVIDIA Ajax Lookup' 'https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=120&pfid=932&osID=57&languageCode=1033&isWHQL=1&dch=1&sort1=0&numberOfResults=3' nv2.json
-          Probe 'Dell CatalogPC' 'https://downloads.dell.com/catalog/CatalogPC.cab' dell.cab
-          Probe 'Lenovo Katalog 20LF' 'https://download.lenovo.com/catalog/20LF_Win10.xml' len.xml
-          Probe 'Lenovo Katalogliste' 'https://download.lenovo.com/cdrt/td/catalogv2.xml' len2.xml
-          Probe 'HP Plattformliste' 'https://hpia.hpcloud.hp.com/ref/platformList.cab' hp.cab
-          Probe 'Intel DSA Katalog' 'https://dsadata.intel.com/data/en/drivers.json' intel.json
-          Probe 'AMD Treiberseite' 'https://www.amd.com/en/support/download/drivers.html' amd.html
-          foreach ($c in 'dell.cab','hp.cab') {
-            if (Test-Path $c) {
-              New-Item -ItemType Directory -Force "x_$c" | Out-Null
-              expand.exe $c -F:* "x_$c" | Out-Null
-              Get-ChildItem "x_$c" | ForEach-Object { Write-Host "== $c -> $($_.Name) $($_.Length)"; Get-Content $_.FullName -TotalCount 40 }
-            }
+          & "$env:windir\System32\tar.exe" --version
+          $url = 'https://us.download.nvidia.com/Windows/621.47/621.47-desktop-win10-win11-64bit-international-dch-whql.exe'
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          Invoke-WebRequest $url -OutFile nv.exe -UseBasicParsing
+          Write-Host "Download $((Get-Item nv.exe).Length) Bytes in $($sw.Elapsed)"
+          (Get-AuthenticodeSignature nv.exe) | Format-List Status, SignerCertificate
+          New-Item -ItemType Directory x | Out-Null
+          $sw.Restart()
+          & "$env:windir\System32\tar.exe" -xf nv.exe -C x Display.Driver HDAudio 2>&1 | Select-Object -First 20
+          Write-Host "tar Exit $LASTEXITCODE in $($sw.Elapsed)"
+          Get-ChildItem x -Recurse -Filter *.inf | ForEach-Object { Write-Host "$($_.FullName) $($_.Length)"; Select-String -Path $_.FullName -Pattern '^\s*DriverVer|^\s*CatalogFile' | ForEach-Object { $_.Line } }
+          $d = Get-ChildItem x\Display.Driver -ErrorAction SilentlyContinue
+          Write-Host "Display.Driver Dateien: $($d.Count), Groesse $(($d | Measure-Object Length -Sum).Sum)"
+          Select-String -Path x\Display.Driver\nv_dispi.inf -Pattern 'DEV_2504' | Select-Object -First 10 | ForEach-Object { $_.Line }
+          foreach ($cat in Get-ChildItem x -Recurse -Filter *.cat) { $s = Get-AuthenticodeSignature $cat.FullName; Write-Host "$($cat.Name): $($s.Status) $($s.SignerCertificate.Subject)" }
+          if (-not (Test-Path x\Display.Driver)) {
+            Write-Host 'tar ging nicht, Vergleich mit 7-Zip:'
+            & 'C:\Program Files\7-Zip\7z.exe' l nv.exe | Select-Object -First 40
           }
