@@ -33,8 +33,19 @@ internal static class DryRun
                 }
             }
 
+            // Gerätekennungen für den Prüfdienst: nur Hardware-IDs von Geräten mit Herstellertreiber oder ohne Treiber,
+            // keine Namen, Seriennummern oder sonstigen Daten.
+            var idFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Treiber-Waechter-Geraetekennungen.txt");
+            var idLines = devices
+                .Where(d => d.Driver?.Provider is not { } p || !p.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(d => d.DeviceClass)
+                .Select(d => $"{d.DeviceClass}\t{d.Driver?.Version ?? "-"}\t{string.Join(" | ", d.HardwareIds.Take(3))}");
+            File.WriteAllLines(idFile, idLines);
             Console.WriteLine();
-                        Console.WriteLine("Suche bei Windows Update, das kann einige Minuten dauern …");
+            Console.WriteLine($"Gerätekennungen gespeichert: {idFile}");
+
+            Console.WriteLine();
+            Console.WriteLine("Suche bei Windows Update, das kann einige Minuten dauern …");
             var engine = new UpdateEngine(
                 inventory,
                 [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, Path.Combine(temp, "Hersteller"), Console.WriteLine),
