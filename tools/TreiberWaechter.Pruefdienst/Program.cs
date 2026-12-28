@@ -123,6 +123,48 @@ foreach (var term in queries)
 }
 
 // Doppelte (gleiches Paket, gleiche INF; der Katalog führt dasselbe Paket oft für mehrere Windows-Versionen) entfernen, ältere als 2 Jahre weglassen.
+// NVIDIA direkt: aktueller Grafiktreiber je Grafikchip (Desktop und Notebook).
+var nvidia = new NvidiaClient(http);
+var nvidiaChips = queries.Select(q => System.Text.RegularExpressions.Regex.Match(q.Query, @"VEN_10DE&DEV_([0-9A-F]{4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+    .Where(m => m.Success).Select(m => m.Groups[1].Value.ToUpperInvariant()).Distinct().ToList();
+var nvidiaPackages = new Dictionary<string, NvidiaDriver>(StringComparer.OrdinalIgnoreCase);
+foreach (var chip in nvidiaChips)
+{
+    foreach (var laptop in new[] { false, true })
+    {
+        try
+        {
+            await Task.Delay(300);
+            if (await nvidia.LookupAsync(chip, laptop, CancellationToken.None) is { IsWhql: true, IsBeta: false } d && CatalogRules.IsAllowedUrl(d.DownloadUrl))
+                nvidiaPackages.TryAdd(d.DownloadUrl, d);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            Console.Error.WriteLine($"NVIDIA {chip}: {ex.Message}");
+        }
+    }
+}
+foreach (var (url, driver) in nvidiaPackages)
+{
+    var prefix = "nv-" + Path.GetFileNameWithoutExtension(new Uri(url).AbsolutePath).ToLowerInvariant() + "-";
+    try
+    {
+        var found = previous?.Entries.Where(e => e.Id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
+        if (found.Count == 0)
+        {
+            found = await CheckNvidiaAsync(url, driver, prefix);
+            downloaded++;
+        }
+        entries.AddRange(found);
+        report.Add($"| NVIDIA {driver.Version} ({Path.GetFileName(new Uri(url).AbsolutePath)}) | {found.Count} geprüfte Treiber |");
+    }
+    catch (Exception ex)
+    {
+        report.Add($"| NVIDIA {driver.Version} | Fehler: {ex.Message} |");
+        Console.Error.WriteLine($"NVIDIA {url}: {ex}");
+    }
+}
+
 // Auch übernommene Einträge aus älteren Listen ohne diese Regel bereinigen.
 entries = entries.Select(e => e with { HardwareIds = OnlyMatchingSubsystems(e.HardwareIds) }).Where(e => e.HardwareIds.Count > 0).ToList();
 entries = entries.GroupBy(e => (e.Sha256, e.InfPath.ToLowerInvariant())).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-2)).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
@@ -230,6 +272,67 @@ async Task CheckCabAsync(string url, string dir, CatalogHit hit, SearchTerm term
             MinOsBuild = hit.Products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase) ? 19045 : 22000,
         });
     }
+}
+
+// NVIDIA-Pakete sind 7-Zip-Archive mit Startprogramm. Entpackt wird mit dem tar.exe von Windows, genau wie später
+// auf den PCs; es wird nichts aus dem Paket ausgeführt.
+async Task<List<CatalogEntry>> CheckNvidiaAsync(string url, NvidiaDriver driver, string idPrefix)
+{
+    var result = new List<CatalogEntry>();
+    var dir = Directory.CreateDirectory(Path.Combine(work, Guid.NewGuid().ToString("N")[..8])).FullName;
+    try
+    {
+        var exe = Path.Combine(dir, "paket.exe");
+        await using (var file = File.Create(exe))
+        await using (var body = await http.GetStreamAsync(url))
+            await body.CopyToAsync(file);
+        string sha;
+        await using (var stream = File.OpenRead(exe))
+            sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream));
+        var size = new FileInfo(exe).Length;
+        var extracted = Directory.CreateDirectory(Path.Combine(dir, "x")).FullName;
+        var tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+        foreach (var folder in new[] { "Display.Driver", "HDAudio" })
+        {
+            var (exit, text) = Run(tar, $"-xf \"{exe}\" -C \"{extracted}\" {folder}");
+            if (exit != 0) Console.WriteLine($"  tar {folder}: Code {exit} {text.Trim()}");
+        }
+        foreach (var infPath in Directory.EnumerateFiles(extracted, "*.inf", SearchOption.AllDirectories))
+        {
+            var inf = InfParser.Parse(InfParser.ReadFile(infPath));
+            if (inf.HardwareIds.Count == 0 || inf.DriverDate is null || DriverVersion.Parse(inf.DriverVersion) is null) continue;
+            var cat = inf.CatalogFile is null ? null : Directory.EnumerateFiles(Path.GetDirectoryName(infPath)!)
+                .FirstOrDefault(f => string.Equals(Path.GetFileName(f), inf.CatalogFile, StringComparison.OrdinalIgnoreCase));
+            if (cat is null || !IsWhqlSigned(cat))
+            {
+                Console.WriteLine($"Verworfen (keine gültige WHQL-Signatur): NVIDIA {driver.Version} / {Path.GetFileName(infPath)}");
+                continue;
+            }
+            var hardwareIds = OnlyMatchingSubsystems(inf.HardwareIds);
+            if (hardwareIds.Count == 0) continue;
+            result.Add(new CatalogEntry
+            {
+                Id = idPrefix + Path.GetFileNameWithoutExtension(infPath).ToLowerInvariant(),
+                Vendor = "NVIDIA",
+                Title = $"NVIDIA {driver.Name} {driver.Version}",
+                HardwareIds = hardwareIds,
+                DriverVersion = inf.DriverVersion!,
+                DriverDate = inf.DriverDate.Value,
+                PublishedUtc = driver.ReleaseUtc ?? now,
+                Url = url,
+                Sha256 = sha,
+                Size = size,
+                PackageType = "7z-exe",
+                InfPath = Path.GetRelativePath(extracted, infPath).Replace('\\', '/'),
+                MinOsBuild = 19045,
+            });
+        }
+    }
+    finally
+    {
+        try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+    return result;
 }
 
 async Task<List<CatalogHit>> SearchWithRetryAsync(string query)

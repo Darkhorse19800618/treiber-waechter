@@ -46,7 +46,8 @@ public sealed record CatalogEntry
 
 public static class CatalogRules
 {
-    public static readonly string[] SupportedPackageTypes = ["zip", "cab"];
+    /// <summary>zip, cab, oder 7z-exe: 7-Zip-Archiv mit Startprogramm (NVIDIA), das nur entpackt und nie ausgeführt wird.</summary>
+    public static readonly string[] SupportedPackageTypes = ["zip", "cab", "7z-exe"];
 
     /// <summary>
     /// Nur offizielle Downloadserver der Hersteller. Eine Liste mit anderen Adressen wird abgelehnt,

@@ -141,3 +141,24 @@ public class DeviceIdQueryTests
             DeviceIdQueries.FromFile(lines));
     }
 }
+
+public class NvidiaClientTests
+{
+    [Fact]
+    public void Parses_driver_lookup_answer()
+    {
+        const string json = """
+            { "MethodCalled": "x", "DriverAttributes": { "ID": 288950, "Name": "GeForce Game Ready Driver", "ReleaseDateTime": "2026-12-01T00:00:00+0000",
+              "Version": "621.47", "IsBeta": 0, "IsWHQL": 1,
+              "DownloadURL": "https:\/\/international-gfe.download.nvidia.com\/Windows\/621.47\/621.47-desktop-win10-win11-64bit-international-dch-whql-g.exe",
+              "DownloadURLAdmin": "https:\/\/us.download.nvidia.com\/Windows\/621.47\/621.47-desktop-win10-win11-64bit-international-dch-whql.exe" } }
+            """;
+        var d = NvidiaClient.Parse(json)!;
+        Assert.Equal("621.47", d.Version);
+        Assert.Equal("https://us.download.nvidia.com/Windows/621.47/621.47-desktop-win10-win11-64bit-international-dch-whql.exe", d.DownloadUrl);
+        Assert.True(d.IsWhql);
+        Assert.False(d.IsBeta);
+        Assert.Equal(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), d.ReleaseUtc);
+        Assert.Null(NvidiaClient.Parse("""{ "DriverAttributes": null }"""));
+    }
+}

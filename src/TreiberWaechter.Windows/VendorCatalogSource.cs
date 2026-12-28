@@ -120,9 +120,12 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
         var extractDir = Path.Combine(_workRoot, "Entpackt", entry.Id);
         try
         {
+            if (entry.PackageType.Equals("7z-exe", StringComparison.OrdinalIgnoreCase) && !EnoughSpace(entry.Size * 4))
+                return new(InstallResult.Fehlgeschlagen,
+                    $"Zu wenig freier Speicher auf dem Systemlaufwerk: Zum Entpacken werden etwa {entry.Size * 4 / 1_000_000_000.0:0.#} GB gebraucht.");
             var package = await DownloadAsync(entry, ct);
             TryDelete(extractDir);
-            Extract(package, entry.PackageType, extractDir);
+            Extract(package, entry, extractDir);
             var inf = Path.GetFullPath(Path.Combine(extractDir, entry.InfPath));
             if (!inf.StartsWith(Path.GetFullPath(extractDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(inf))
                 return new(InstallResult.Fehlgeschlagen, "Die INF-Datei fehlt im Paket.");
@@ -186,9 +189,27 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
         return target;
     }
 
-    private static void Extract(string package, string type, string target)
+    private bool EnoughSpace(long bytes)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(_workRoot))!).AvailableFreeSpace > bytes; }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { return true; }
+    }
+
+    private static void Extract(string package, CatalogEntry entry, string target)
     {
         Directory.CreateDirectory(target);
+        var type = entry.PackageType;
+        if (type.Equals("7z-exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // Nur den Ordner mit der INF entpacken (z. B. Display.Driver), mit dem tar.exe von Windows.
+            // Das Startprogramm des Herstellers wird nie ausgeführt; tar lehnt Pfade außerhalb des Zielordners ab.
+            var path = entry.InfPath.Replace('\\', '/');
+            var member = path.Contains('/') ? $" \"{path.Split('/')[0]}\"" : "";
+            var tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+            var (code, text) = DriverBackup.Run(tar, $"-xf \"{package}\" -C \"{target}\"{member}", TimeSpan.FromMinutes(20));
+            if (code != 0) throw new InvalidDataException($"Entpacken fehlgeschlagen (tar Code {code}): {text.Trim()}");
+            return;
+        }
         if (type.Equals("zip", StringComparison.OrdinalIgnoreCase))
         {
             // ExtractToDirectory lehnt Einträge ab, die aus dem Zielordner herausführen.
