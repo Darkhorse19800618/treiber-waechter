@@ -301,6 +301,20 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Last_run_reports_summary_and_installed_driver()
+    {
+        await _engine.RunCycleAsync(true, CancellationToken.None);
+        var run = _engine.Status.LastRun!;
+        Assert.True(run.Manual);
+        Assert.Contains("1 installiert", run.Summary);
+        Assert.Contains(run.Items, i => i.Kind == HistoryKind.Installiert && i.DeviceName == "Grafikkarte");
+
+        await _engine.RunCycleAsync(true, CancellationToken.None);
+        Assert.Equal("Alle Treiber sind aktuell.", _engine.Status.LastRun!.Summary);
+        Assert.Empty(_engine.Status.LastRun!.Items);
+    }
+
+    [Fact]
     public async Task Approval_mode_waits_for_click()
     {
         _settings.Save(new Settings { Mode = UpdateMode.NachFreigabe });

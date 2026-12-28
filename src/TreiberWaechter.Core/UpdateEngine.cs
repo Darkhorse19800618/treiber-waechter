@@ -29,6 +29,7 @@ public sealed class UpdateEngine
     private int _itemIndex, _itemTotal;
     // Warum freigegebene oder fällige Installationen gerade warten (Akku, Vollbild …), sonst null.
     private volatile string? _deferredReason;
+    private RunResultDto? _lastRun;
 
     public UpdateEngine(
         IDeviceInventory inventory,
@@ -67,6 +68,7 @@ public sealed class UpdateEngine
         Activity = _activity,
         ProgressPercent = _progress >= 0 ? _progress : null,
         InstallWaitReason = _deferredReason,
+        LastRun = _lastRun,
         LastCheckUtc = State.LastCheckUtc,
         LastCheckResult = State.LastCheckResult,
         NextCheckUtc = NextCheckUtc(),
@@ -84,16 +86,36 @@ public sealed class UpdateEngine
     public async Task<string> RunCycleAsync(bool manual, CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
+        var lastBefore = _history.ReadLatest(1).FirstOrDefault();
+        var summary = "Prüfung abgebrochen.";
         try
         {
-            return await RunCycleCoreAsync(manual, ct);
+            summary = await RunCycleCoreAsync(manual, ct);
+            return summary;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            summary = $"Prüfung fehlgeschlagen: {ex.Message}";
+            throw;
         }
         finally
         {
+            RecordRun(lastBefore, manual, summary);
             _activity = null;
             _progress = -1;
             _gate.Release();
         }
+    }
+
+    private static readonly HistoryKind[] RunResultKinds =
+        [HistoryKind.Installiert, HistoryKind.NeustartNoetig, HistoryKind.Fehlgeschlagen, HistoryKind.Zurueckgesetzt, HistoryKind.Hinweis];
+
+    private void RecordRun(HistoryEntry? lastBefore, bool manual, string summary)
+    {
+        // Alles, was seit dem letzten Eintrag vor diesem Lauf dazugekommen ist (neueste zuerst gelesen).
+        var items = _history.ReadLatest(200).TakeWhile(h => h != lastBefore)
+            .Where(h => RunResultKinds.Contains(h.Kind)).Reverse().ToList();
+        _lastRun = new RunResultDto { FinishedUtc = _time.GetUtcNow().UtcDateTime, Manual = manual, Summary = summary, Items = items };
     }
 
     /// <summary>Es warten Installationen, weil der PC gerade nicht passt (Akku, Vollbild, hohe Last).</summary>
@@ -114,13 +136,17 @@ public sealed class UpdateEngine
             return Finish($"Verschoben: {whyNot}", markChecked: false);
         }
 
+        _progress = 2;
         Activity("Geräte werden erkannt …");
         var devices = await _inventory.GetDevicesAsync(ct);
 
         var offers = new List<DriverOffer>();
+        var sourceIndex = 0;
         foreach (var source in _sources)
         {
-            Activity($"Suche bei {source.DisplayName} …");
+            // Suchen: 5 bis 45 %, Installieren: 45 bis 100 %.
+            _progress = 5 + 40 * sourceIndex++ / Math.Max(1, _sources.Count);
+            Activity($"Suche bei {source.DisplayName} … (kann einige Minuten dauern)");
             try
             {
                 offers.AddRange(await source.SearchAsync(devices, ct));
@@ -137,6 +163,7 @@ public sealed class UpdateEngine
             }
         }
 
+        _progress = 45;
         var state = State;
         var approved = state.ApprovedOffers.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var now = _time.GetUtcNow().UtcDateTime;
@@ -685,7 +712,7 @@ public sealed class UpdateEngine
     private string Step() => _itemTotal > 1 ? $"Treiber {_itemIndex + 1} von {_itemTotal}: " : "";
 
     private void Progress(double phase) =>
-        _progress = (int)Math.Round(100 * (Math.Min(_itemIndex, _itemTotal - 1) + phase) / _itemTotal);
+        _progress = 45 + (int)Math.Round(55 * (Math.Min(_itemIndex, _itemTotal - 1) + phase) / _itemTotal);
 
     private void Activity(string text)
     {

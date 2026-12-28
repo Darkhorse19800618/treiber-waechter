@@ -14,6 +14,7 @@ internal sealed partial class TrayIcon : ApplicationContext
     private const string RegistryKey = @"Software\TreiberWaechter";
 
     private readonly NotifyIcon _icon;
+    private DateTime _lastRunUtc = DateTime.MinValue;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 60_000 };
     private readonly SynchronizationContext _ui;
     private MainForm? _form;
@@ -64,6 +65,16 @@ internal sealed partial class TrayIcon : ApplicationContext
 
         if (_form is { Visible: true }) await _form.RefreshAllAsync();
 
+        // Eine manuelle Prüfung ohne Ergebnis bekommt trotzdem eine Rückmeldung, dass sie fertig ist.
+        var status = await ServiceClient.GetAsync<StatusDto>(Commands.Status);
+        if (status?.LastRun is { } run && run.FinishedUtc > _lastRunUtc)
+        {
+            var isNew = _lastRunUtc != DateTime.MinValue;
+            _lastRunUtc = run.FinishedUtc;
+            if (isNew && run.Manual && run.Items.Count == 0 && !_busy && _form is not { Visible: true })
+                Notify($"Prüfung abgeschlossen: {run.Summary}", ToolTipIcon.Info);
+        }
+
         var history = await ServiceClient.GetAsync<List<HistoryEntry>>(Commands.History, 50);
         if (history is null) return;
         var fresh = history.Where(h => h.Time > _lastSeenUtc).OrderBy(h => h.Time).ToList();
@@ -74,7 +85,7 @@ internal sealed partial class TrayIcon : ApplicationContext
         // Beim Spielen oder im Vollbild keine Meldungen (F14). Fehler gehen nicht verloren: sie stehen im Verlauf.
         if (_busy) return;
         var important = fresh.Where(h => h.Kind is HistoryKind.Installiert or HistoryKind.NeustartNoetig or HistoryKind.Fehlgeschlagen
-            or HistoryKind.Zurueckgesetzt or HistoryKind.Gefunden).ToList();
+            or HistoryKind.Zurueckgesetzt or HistoryKind.Gefunden || (h.Kind == HistoryKind.Hinweis && !string.IsNullOrEmpty(h.DeviceName))).ToList();
         if (important.Count == 0) return;
         if (important.Count == 1)
         {

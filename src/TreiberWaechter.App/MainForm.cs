@@ -12,6 +12,11 @@ internal sealed class MainForm : Form
     // Fortschrittsbalken: läuft, solange der Dienst sucht oder installiert. Beim Installieren zeigt er den Anteil.
     private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 14, Visible = false, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
     private readonly Label _activity = new() { Dock = DockStyle.Top, Height = 22, Visible = false, Padding = new Padding(10, 3, 8, 0) };
+    // Rückmeldung nach jedem Lauf: abgeschlossen, installiert, fehlgeschlagen – bleibt stehen, bis man sie schließt.
+    private readonly Panel _result = new() { Dock = DockStyle.Top, Visible = false, Padding = new Padding(10, 6, 8, 6) };
+    private readonly Label _resultText = new() { Dock = DockStyle.Fill, AutoSize = false };
+    private readonly Button _resultClose = new() { Text = "Schließen", AutoSize = true, Dock = DockStyle.Right };
+    private DateTime _shownRunUtc = DateTime.MinValue;
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 10_000 };
 
     private readonly ListView _devices = NewList(("Gerät", 280), ("Art", 140), ("Installiert", 110), ("Datum", 85), ("Status", 140), ("Verfügbar", 110), ("Hinweis", 300));
@@ -53,7 +58,12 @@ internal sealed class MainForm : Form
         settingsPage.Controls.Add(_settings);
         _tabs.TabPages.Add(settingsPage);
 
+        _result.Controls.Add(_resultText);
+        _result.Controls.Add(_resultClose);
+        _resultClose.Click += (_, _) => _result.Visible = false;
+
         Controls.Add(_tabs);
+        Controls.Add(_result);
         Controls.Add(_activity);
         Controls.Add(_progress);
         Controls.Add(top);
@@ -146,13 +156,10 @@ internal sealed class MainForm : Form
         _progress.Visible = s.IsBusy;
         if (s.IsBusy)
         {
-            if (s.ProgressPercent is { } p)
-            {
-                _progress.Style = ProgressBarStyle.Continuous;
-                _progress.Value = Math.Clamp(p, 0, 100);
-            }
-            else _progress.Style = ProgressBarStyle.Marquee;
+            _progress.Style = ProgressBarStyle.Continuous;
+            _progress.Value = Math.Clamp(s.ProgressPercent ?? 0, 0, 100);
         }
+        ShowRunResult(s);
 
         // Unter dem Balken: was gerade passiert, oder warum Installationen warten.
         var line = s.IsBusy ? s.Activity : s.InstallWaitReason is { } why
@@ -162,6 +169,42 @@ internal sealed class MainForm : Form
         _activity.Visible = line is not null;
         _activity.ForeColor = s.IsBusy ? SystemColors.ControlText : Color.FromArgb(150, 90, 0);
         _refresh.Interval = s.IsBusy ? 2_000 : 10_000;
+    }
+
+    private void ShowRunResult(StatusDto s)
+    {
+        if (s.IsBusy) { _result.Visible = false; return; }
+        if (s.LastRun is not { } run || run.FinishedUtc <= _shownRunUtc) return;
+        var firstLook = _shownRunUtc == DateTime.MinValue;
+        _shownRunUtc = run.FinishedUtc;
+        // Beim Öffnen des Fensters nur frische Ergebnisse zeigen, keine von gestern.
+        if (firstLook && run.FinishedUtc < DateTime.UtcNow.AddMinutes(-30)) return;
+
+        var bad = run.Items.Any(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt);
+        var installed = run.Items.Any(i => i.Kind is HistoryKind.Installiert or HistoryKind.NeustartNoetig);
+        var time = run.FinishedUtc.ToLocalTime().ToString("HH:mm");
+        var lines = new List<string>
+        {
+            bad ? $"⚠ Prüfung um {time} Uhr abgeschlossen, aber nicht alles hat geklappt."
+            : installed ? $"✓ Prüfung um {time} Uhr abgeschlossen, Treiber aktualisiert."
+            : $"✓ Prüfung um {time} Uhr abgeschlossen: {run.Summary}",
+        };
+        foreach (var i in run.Items)
+        {
+            var versions = i.OldVersion is not null && i.NewVersion is not null ? $" ({i.OldVersion} → {i.NewVersion})" : "";
+            lines.Add(i.Kind switch
+            {
+                HistoryKind.Installiert => $"   ✓ {i.DeviceName}{versions}: installiert.",
+                HistoryKind.NeustartNoetig => $"   ↻ {i.DeviceName}{versions}: installiert, wirksam nach dem nächsten Neustart.",
+                HistoryKind.Fehlgeschlagen => $"   ✗ {(string.IsNullOrEmpty(i.DeviceName) ? "Installation" : i.DeviceName)}{versions}: {i.Message}",
+                HistoryKind.Zurueckgesetzt => $"   ↩ {i.DeviceName}{versions}: {i.Message}",
+                _ => $"   ℹ {(string.IsNullOrEmpty(i.DeviceName) ? "Hinweis" : i.DeviceName)}{versions}: {i.Message}",
+            });
+        }
+        _resultText.Text = string.Join(Environment.NewLine, lines);
+        _result.Height = Math.Min(220, 16 + lines.Count * (Font.Height + 4));
+        _result.BackColor = bad ? Color.FromArgb(253, 231, 231) : installed ? Color.FromArgb(226, 245, 228) : Color.FromArgb(232, 240, 252);
+        _result.Visible = true;
     }
 
     private static string StatusLine(StatusDto s)

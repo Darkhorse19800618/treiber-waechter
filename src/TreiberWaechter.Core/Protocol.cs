@@ -20,6 +20,15 @@ public sealed record DeviceStatusDto
     public string? Note { get; init; }
 }
 
+/// <summary>Was ein Prüflauf ergeben hat: Zusammenfassung und je Gerät installiert, fehlgeschlagen, zurückgesetzt …</summary>
+public sealed record RunResultDto
+{
+    public DateTime FinishedUtc { get; init; }
+    public bool Manual { get; init; }
+    public string Summary { get; init; } = "";
+    public List<HistoryEntry> Items { get; init; } = [];
+}
+
 public sealed record StatusDto
 {
     public DateTime? LastCheckUtc { get; init; }
@@ -31,6 +40,8 @@ public sealed record StatusDto
     public int? ProgressPercent { get; init; }
     /// <summary>Warum Installationen gerade warten (z. B. „Akkubetrieb.“), sonst null.</summary>
     public string? InstallWaitReason { get; init; }
+    /// <summary>Ergebnis des letzten Laufs, damit die Oberfläche eine deutliche Rückmeldung zeigen kann.</summary>
+    public RunResultDto? LastRun { get; init; }
     public int PendingReboots { get; init; }
     public string ServiceVersion { get; init; } = "";
     public List<DeviceStatusDto> Devices { get; init; } = [];
