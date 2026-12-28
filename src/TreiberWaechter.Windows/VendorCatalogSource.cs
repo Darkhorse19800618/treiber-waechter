@@ -76,7 +76,9 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
             var device = devices.First(d => d.Matches(offer.HardwareId));
             var newer = DriverVersion.IsNewer(offer, device.Driver);
             _log?.Invoke($"  {device.Name}: installiert {device.Driver?.Version ?? "kein Treiber"}, Liste {offer.DriverVersion} vom {offer.DriverDate:dd.MM.yyyy}" +
-                         (newer ? " -> neuer" : " -> nicht neuer, bleibt"));
+                         (!newer ? " -> nicht neuer, bleibt"
+                          : UpdatePlanner.InstalledMatchesMoreSpecifically(device, offer) ? " -> neuer, aber der installierte Treiber ist genau für dieses Gerät gemacht; Windows behält ihn, bleibt"
+                          : " -> neuer"));
         }
         return offers;
     }

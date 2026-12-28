@@ -48,7 +48,9 @@ public sealed record Settings
 
     public bool IsOfferExcluded(string instanceId, DriverOffer offer) =>
         Exclusions.Any(e => e.OfferKey is not null && Same(e.InstanceId, instanceId) &&
-                            string.Equals(e.OfferKey, offer.Key, StringComparison.OrdinalIgnoreCase));
+                            (string.Equals(e.OfferKey, offer.Key, StringComparison.OrdinalIgnoreCase) ||
+                             // Dieselbe Version steht oft mehrfach in der Liste (ein Paket je Windows-Version).
+                             (e.Version is { Length: > 0 } v && DriverVersion.Parse(v) is { } ev && ev == DriverVersion.Parse(offer.DriverVersion))));
 
     /// <summary>Bereinigt unsinnige Werte, damit eine kaputte Einstellungsdatei nichts Gefährliches bewirkt.</summary>
     public Settings Normalized() => this with

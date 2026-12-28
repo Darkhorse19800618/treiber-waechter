@@ -60,6 +60,7 @@ public static class UpdatePlanner
         return offers
             .Where(o => device.Matches(o.HardwareId))
             .Where(o => DriverVersion.IsNewer(o, device.Driver))
+            .Where(o => !InstalledMatchesMoreSpecifically(device, o))
             .OrderBy(o => sourceRank(o.SourceId))
             // Wie Windows: ein Treiber für die genauere Hardware-ID geht vor (Baugruppe vor allgemeinem Chip).
             .ThenBy(o => Specificity(device, o.HardwareId))
@@ -67,6 +68,15 @@ public static class UpdatePlanner
             .ThenByDescending(o => DriverVersion.Parse(o.DriverVersion) ?? new Version(0, 0))
             .FirstOrDefault();
     }
+
+    /// <summary>
+    /// Passt der installierte Treiber über eine genauere ID als das Angebot (z. B. ein Lenovo-Treiber über die
+    /// Baugruppe, der allgemeine Intel-Treiber nur über den Chip), behält Windows den installierten, auch wenn der
+    /// neue jünger ist. Solche Angebote ließen sich nur erzwingen; das tut der Treiber-Wächter nicht.
+    /// </summary>
+    public static bool InstalledMatchesMoreSpecifically(DeviceInfo device, DriverOffer offer) =>
+        device.Driver?.MatchedHardwareId is { Length: > 0 } installed &&
+        Specificity(device, installed) < Specificity(device, offer.HardwareId);
 
     private static int Specificity(DeviceInfo device, string hardwareId)
     {

@@ -178,4 +178,34 @@ public class CatalogMatchingTests
         var classOnly = CatalogTests.Entry() with { HardwareIds = ["PCI\\CC_0300", "PCI\\VEN_8086&CC_030000"] };
         Assert.Empty(CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(classOnly), [device], 19045));
     }
+
+    [Fact]
+    public void Generic_driver_is_not_offered_when_installed_driver_matches_the_subsystem()
+    {
+        // Lenovo-Treiber passt über die Baugruppe; Windows würde ihn gegen den allgemeinen Intel-Treiber behalten.
+        var mei = new DeviceInfo
+        {
+            InstanceId = "PCI\\MEI", Name = "Intel(R) Management Engine Interface",
+            HardwareIds = ["PCI\\VEN_8086&DEV_9D3A&SUBSYS_383417AA&REV_21", "PCI\\VEN_8086&DEV_9D3A&SUBSYS_383417AA"],
+            CompatibleIds = ["PCI\\VEN_8086&DEV_9D3A&REV_21", "PCI\\VEN_8086&DEV_9D3A"],
+            Driver = new InstalledDriver { Version = "1828.12.0.1152", Date = new DateTime(2018, 12, 7), MatchedHardwareId = "PCI\\VEN_8086&DEV_9D3A&SUBSYS_383417AA" },
+        };
+        var intel = CatalogTests.Entry() with { HardwareIds = ["PCI\\VEN_8086&DEV_9D3A"], DriverVersion = "2603.9.4.0", DriverDate = new DateTime(2026, 1, 13) };
+        var offers = CatalogRules.ToOffers("hersteller", CatalogTests.Catalog(intel), [mei], 19045);
+        Assert.Single(offers);
+        Assert.Null(UpdatePlanner.PickBest(mei, offers, _ => 1));
+
+        // Passt der alte Treiber auch nur über den Chip, wird das Update angeboten (so lief es bei der Intel-Grafik).
+        var generic = mei with { Driver = mei.Driver with { MatchedHardwareId = "PCI\\VEN_8086&DEV_9D3A" } };
+        Assert.NotNull(UpdatePlanner.PickBest(generic, offers, _ => 1));
+    }
+
+    [Fact]
+    public void Excluded_version_also_excludes_same_version_from_other_package()
+    {
+        var settings = new Settings { Exclusions = [new Exclusion { InstanceId = "PCI\\MEI", OfferKey = "hersteller:a", Version = "2603.9.4.0" }] };
+        var other = new DriverOffer { SourceId = "hersteller", OfferId = "b", Title = "t", HardwareId = "x", DriverVersion = "2603.9.4.0" };
+        Assert.True(settings.IsOfferExcluded("PCI\\MEI", other));
+        Assert.False(settings.IsOfferExcluded("PCI\\MEI", other with { DriverVersion = "2632.10.6.0" }));
+    }
 }
