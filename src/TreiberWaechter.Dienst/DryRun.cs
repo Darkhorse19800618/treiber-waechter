@@ -62,6 +62,7 @@ internal static class DryRun
             var engine = new UpdateEngine(
                 inventory,
                 [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, Path.Combine(temp, "Hersteller"), Console.WriteLine),
+                 new LenovoModelSource(Path.Combine(temp, "Lenovo"), Console.WriteLine),
                  new WindowsUpdateDriverSource(Console.WriteLine)],
                 new DriverBackup(Path.Combine(temp, "Sicherungen")),
                 new WindowsSystemConditions(),

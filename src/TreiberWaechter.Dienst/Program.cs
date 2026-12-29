@@ -27,7 +27,7 @@ builder.Services.AddSingleton(sp =>
     void Log(string m) => logger.LogInformation("{Message}", m);
     return new UpdateEngine(
         new WmiDeviceInventory(),
-        [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, AppPaths.Vendor, Log), new WindowsUpdateDriverSource(Log)],
+        [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, AppPaths.Vendor, Log), new LenovoModelSource(Path.Combine(AppPaths.Vendor, "Lenovo"), Log), new WindowsUpdateDriverSource(Log)],
         new DriverBackup(AppPaths.Backups, Log),
         sp.GetRequiredService<WindowsSystemConditions>(),
         new JsonFileStore<Settings>(AppPaths.Settings, () => new Settings()),

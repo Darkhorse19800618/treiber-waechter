@@ -1,10 +1,8 @@
-# Vorübergehend: Aufbau der Lenovo-, Dell- und HP-Treiberkataloge ansehen.
 name: Erkundung Herstellerquellen
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
-    paths: [".github/workflows/erkundung.yml"]
+    paths: ['.github/workflows/erkundung.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -12,32 +10,22 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - name: Kataloge ansehen
+      - name: Lenovo Katalog und Entpacken
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
-          function Get-Text($url) { try { (Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 60).Content } catch { "FEHLER $url : $($_.Exception.Message)" } }
-          Write-Host '===== Lenovo Paketbeschreibung'
-          Get-Text 'https://download.lenovo.com/pccbbs/mobiles/n27he01w_2_.xml'
-          Write-Host '===== Lenovo Grafik-Paketbeschreibung'
-          Get-Text 'https://download.lenovo.com/pccbbs/mobiles/n1fdz29w_2_.xml'
-          Write-Host '===== Lenovo Verbraucher-Modelle (Yoga 720, 920, Miix 520, IdeaPad 520, Yoga 730)'
-          foreach ($t in '81C3','80X6','81B6','80Y7','81CT','81DA','80YL','81JR','80XB') {
-            try { $r = Invoke-WebRequest "https://download.lenovo.com/catalog/${t}_Win10.xml" -UseBasicParsing -TimeoutSec 30; Write-Host "$t : $($r.StatusCode) $($r.Content.Length)" } catch { Write-Host "$t : $($_.Exception.Message)" }
-          }
-          $cat = Get-Text 'https://download.lenovo.com/cdrt/td/catalogv2.xml'
-          Write-Host ('Yoga/IdeaPad/Miix in catalogv2: ' + ([regex]::Matches($cat, 'name="(Yoga|IdeaPad|Miix|Lenovo Yoga|Lenovo IdeaPad)[^"]*"') | ForEach-Object Value | Select-Object -First 20) -join ', ')
-          Write-Host '===== Dell Katalog'
-          Invoke-WebRequest 'https://downloads.dell.com/catalog/CatalogPC.cab' -OutFile dell.cab -UseBasicParsing
-          expand.exe dell.cab -F:* . | Out-Null
-          $x = Get-ChildItem *.xml | Select-Object -First 1
-          Write-Host "$($x.Name) $($x.Length)"
-          $txt = Get-Content $x.FullName -Raw -Encoding Unicode
-          if ($txt -notmatch '<SoftwareComponent') { $txt = Get-Content $x.FullName -Raw }
-          $i = $txt.IndexOf('<SoftwareComponent'); Write-Host $txt.Substring(0, 600); Write-Host $txt.Substring($i, 6000)
-          Write-Host '===== HP Plattformliste'
-          Invoke-WebRequest 'https://hpia.hpcloud.hp.com/ref/platformList.cab' -OutFile hp.cab -UseBasicParsing
-          New-Item -ItemType Directory hp | Out-Null; expand.exe hp.cab -F:* hp | Out-Null
-          Get-ChildItem hp | ForEach-Object { Write-Host $_.Name; (Get-Content $_.FullName -Raw).Substring(0, 1500) }
-          Write-Host '===== HP Referenz fuer ein Modell (8549, Win10 22H2)'
-          try { Invoke-WebRequest 'https://hpia.hpcloud.hp.com/ref/8549/8549_64_10.0.22h2.cab' -OutFile r.cab -UseBasicParsing; New-Item -ItemType Directory r | Out-Null; expand.exe r.cab -F:* r | Out-Null; Get-ChildItem r | ForEach-Object { Write-Host "$($_.Name) $($_.Length)"; $t = Get-Content $_.FullName -Raw; $j = $t.IndexOf('<Solution'); if ($j -lt 0) { $j = 0 }; $t.Substring($j, [Math]::Min(5000, $t.Length - $j)) } } catch { Write-Host "FEHLER $($_.Exception.Message)" }
+          $ProgressPreference = 'SilentlyContinue'
+          $c = (Invoke-WebRequest 'https://download.lenovo.com/catalog/81C3_Win10.xml' -UseBasicParsing).Content
+          Write-Host '===== Katalog 81C3 (Anfang)'; Write-Host $c.Substring(0, [Math]::Min(1500, $c.Length))
+          foreach ($t in '21DD','21CB','82XV','20XW') { foreach ($o in 'Win11','Win10') {
+            try { $r = Invoke-WebRequest "https://download.lenovo.com/catalog/${t}_$o.xml" -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 0; Write-Host "$t $o : $($r.StatusCode) $($r.Content.Length)" } catch { Write-Host "$t $o : $($_.Exception.Message)" } } }
+          $d = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\pkg" -Force
+          Invoke-WebRequest 'https://download.lenovo.com/pccbbs/mobiles/n27he01w.exe' -OutFile "$d\n27he01w.exe" -UseBasicParsing
+          Write-Host ('SHA256 ' + (Get-FileHash "$d\n27he01w.exe" -Algorithm SHA256).Hash)
+          $s = Get-AuthenticodeSignature "$d\n27he01w.exe"; Write-Host "Signatur $($s.Status) $($s.SignerCertificate.Subject)"
+          $x = "$env:RUNNER_TEMP\x"
+          $p = Start-Process "$d\n27he01w.exe" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -Wait -PassThru
+          Write-Host "Entpacken Code $($p.ExitCode)"
+          Get-ChildItem $x -Recurse -Filter *.inf | ForEach-Object { Write-Host $_.FullName }
+          $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$s = Get-AuthenticodeSignature -LiteralPath '$d\n27he01w.exe'; if (`$s.Status -eq 'Valid') { `$s.SignerCertificate.Subject }"
+          Write-Host "PS5 Code $LASTEXITCODE"
