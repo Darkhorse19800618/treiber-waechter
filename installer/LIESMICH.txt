@@ -1,5 +1,5 @@
-Treiber-Wächter 0.1.0 – erste Testversion
-==========================================
+Treiber-Wächter – Testversion (Versionsnummer steht im Fenstertitel)
+====================================================================
 
 Was das Programm tut
 --------------------
