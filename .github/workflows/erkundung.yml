@@ -1,7 +1,6 @@
 name: Erkundung Herstellerquellen
+# Von Hand starten: prüft die Katalog-Leser von Lenovo, Dell und HP gegen die echten Herstellerdateien.
 on:
-  push:
-    paths: ['.github/workflows/erkundung.yml', 'tools/TreiberWaechter.Erkundung/**', 'src/TreiberWaechter.Core/**']
   workflow_dispatch:
 permissions:
   contents: read
