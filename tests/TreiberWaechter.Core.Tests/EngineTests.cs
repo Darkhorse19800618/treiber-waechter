@@ -22,6 +22,8 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
     public bool ThrowOnSearch { get; set; }
     /// <summary>Installation meldet Erfolg, ändert aber nichts am Gerät.</summary>
     public bool KeepOldDriver { get; set; }
+    /// <summary>Fehlschlag gilt als endgültig (Paket enthält keinen Treiber für das Gerät).</summary>
+    public bool NotApplicable { get; set; }
 
     public Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct) =>
         ThrowOnSearch ? throw new InvalidOperationException("Dienst nicht erreichbar") : Task.FromResult<IReadOnlyList<DriverOffer>>(Offers.ToList());
@@ -39,7 +41,7 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
                 Driver = new InstalledDriver { Version = offer.DriverVersion, Date = offer.DriverDate, IsSigned = true, InfName = "oem99.inf" },
             };
         }
-        return Task.FromResult(new InstallOutcome(NextResult, NextResult.ToString()));
+        return Task.FromResult(new InstallOutcome(NextResult, NextResult.ToString(), NotApplicable));
     }
 }
 
@@ -234,6 +236,41 @@ public sealed class EngineTests : IDisposable
         for (var i = 0; i < 5; i++) await _engine.RunCycleAsync(false, CancellationToken.None);
         Assert.Equal(UpdateEngine.MaxAttemptsPerOffer, _source.Installed.Count);
         Assert.Equal(UpdateEngine.MaxAttemptsPerOffer, _backup.Deleted.Count);
+    }
+
+    [Fact]
+    public async Task One_package_for_many_devices_counts_failures_per_device()
+    {
+        for (var i = 1; i <= 5; i++)
+        {
+            _inventory.Devices.Add(new DeviceInfo
+            {
+                InstanceId = $"PCI\\CHIP{i}", Name = $"Chip {i}", DeviceClass = "System", HardwareIds = [$"HW_CHIP{i}"],
+                Driver = new InstalledDriver { Version = "1.0.0.0", Date = new DateTime(2025, 1, 1), IsSigned = true, InfName = "oem5.inf" },
+            });
+            _source.Offers.Add(new DriverOffer
+            {
+                SourceId = "wu", OfferId = "U1", Title = "Chipsatz", HardwareId = $"HW_CHIP{i}", DriverVersion = "2.0.0.0",
+                DriverDate = new DateTime(2026, 10, 1), PublishedAt = new DateTime(2026, 11, 1),
+            });
+        }
+        _source.NextResult = InstallResult.Fehlgeschlagen;
+        Assert.Equal("6 fehlgeschlagen.", await _engine.RunCycleAsync(false, CancellationToken.None));
+        Assert.Equal(6, _source.Installed.Count);
+    }
+
+    [Fact]
+    public async Task Package_without_driver_for_device_is_not_retried_and_not_offered()
+    {
+        _source.NextResult = InstallResult.Fehlgeschlagen;
+        _source.NotApplicable = true;
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        _engine.Approve("wu:U1");
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Single(_source.Installed);
+        var dto = _engine.Status.Devices.Single(d => d.InstanceId == "PCI\\GPU");
+        Assert.Null(dto.OfferKey);
+        Assert.Contains("passt nicht", dto.Note);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-# erkundung Lenovo-Chipsatz 2
+# erkundung Lenovo-Chipsatz 3
 name: Erkundung Herstellerquellen
 # Von Hand starten (oder bei Änderung dieser Datei): Erkundungen für neue Herstellerquellen.
 on:
@@ -31,7 +31,8 @@ jobs:
           $url = $loc.Substring(0, $loc.LastIndexOf('/') + 1) + $name
           Invoke-WebRequest $url -OutFile "$d\$name" -UseBasicParsing
           $x = "$d\x"
-          Start-Process "$d\$name" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -Wait
+          $o = Start-Process "$d\$name" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -PassThru
+          if (-not $o.WaitForExit(180000)) { Write-Host "AUSSEN: Zeitüberschreitung"; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-4) } | ForEach-Object { Write-Host "PROZESS: $($_.Name) $($_.Path)" } } else { Write-Host "AUSSEN: Code $($o.ExitCode)" }
           Write-Host "Existiert: $(Test-Path $x)"
           Get-ChildItem $x -Recurse -File | Select-Object -First 60 | ForEach-Object { Write-Host "DATEI: $($_.FullName.Substring($x.Length)) $($_.Length)" }
           $setup = Get-ChildItem $x -Recurse -Filter *.exe | Select-Object -First 1
