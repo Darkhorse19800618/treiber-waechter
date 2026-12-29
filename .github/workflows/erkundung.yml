@@ -1,6 +1,8 @@
 name: Erkundung Herstellerquellen
-# Von Hand starten: prüft die Katalog-Leser von Lenovo, Dell und HP gegen die echten Herstellerdateien.
+# Von Hand starten (oder bei Änderung dieser Datei): Erkundungen für neue Herstellerquellen.
 on:
+  push:
+    paths: ['.github/workflows/erkundung.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,9 +11,23 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - name: Katalog-Leser gegen echte Dateien
         run: dotnet run --project tools/TreiberWaechter.Erkundung -c Release
+      - name: Microsoft-Katalog Peripherie
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $qs = 'VID_046D&PID_C53F','VID_046D&PID_C539','VID_046D&PID_C52B','VID_046D&PID_C548','VID_046D&PID_C328','VID_046D','Logitech','Razer','Corsair','SteelSeries','HyperX','Wacom','Elgato','Creative Technology','Focusrite','VID_04F9','VID_04A9','VID_04B8','VID_03F0','VID_045E&PID_0B12','VID_054C&PID_0CE6','VID_1532','VID_1B1C','VID_1038','VID_056A','VID_0FD9','VID_041E','VID_1235','VID_0B05','VID_1462','VID_2109','VID_0BDA','VID_8087'
+          foreach ($q in $qs) {
+            try {
+              $r = Invoke-WebRequest ("https://www.catalog.update.microsoft.com/Search.aspx?q=" + [uri]::EscapeDataString($q)) -UseBasicParsing -TimeoutSec 60
+              $titles = [regex]::Matches($r.Content, '(?s)<a [^>]*id=''(\w{8}-\w{4}-\w{4}-\w{4}-\w{12})_link''[^>]*>\s*(.*?)\s*</a>') | ForEach-Object { $_.Groups[2].Value.Trim() }
+              $count = [regex]::Match($r.Content, 'id="searchDuration"[^>]*>([^<]*)').Groups[1].Value
+              $total = [regex]::Match($r.Content, '(\d[\d,]*) results?\b|\((\d+)\)').Value
+              Write-Host ("{0}: {1} Treffer {2} | {3}" -f $q, $titles.Count, $total, (($titles | Select-Object -First 4) -join ' || '))
+            } catch { Write-Host "$q : $($_.Exception.Message)" }
+          }
