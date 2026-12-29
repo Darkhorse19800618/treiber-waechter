@@ -10,22 +10,19 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - name: Lenovo Katalog und Entpacken
+      - name: Lenovo Verbraucher-Pakete
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
-          $c = (Invoke-WebRequest 'https://download.lenovo.com/catalog/81C3_Win10.xml' -UseBasicParsing).Content
-          Write-Host '===== Katalog 81C3 (Anfang)'; Write-Host $c.Substring(0, [Math]::Min(1500, $c.Length))
-          foreach ($t in '21DD','21CB','82XV','20XW') { foreach ($o in 'Win11','Win10') {
-            try { $r = Invoke-WebRequest "https://download.lenovo.com/catalog/${t}_$o.xml" -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 0; Write-Host "$t $o : $($r.StatusCode) $($r.Content.Length)" } catch { Write-Host "$t $o : $($_.Exception.Message)" } } }
-          $d = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\pkg" -Force
-          Invoke-WebRequest 'https://download.lenovo.com/pccbbs/mobiles/n27he01w.exe' -OutFile "$d\n27he01w.exe" -UseBasicParsing
-          Write-Host ('SHA256 ' + (Get-FileHash "$d\n27he01w.exe" -Algorithm SHA256).Hash)
-          $s = Get-AuthenticodeSignature "$d\n27he01w.exe"; Write-Host "Signatur $($s.Status) $($s.SignerCertificate.Subject)"
-          $x = "$env:RUNNER_TEMP\x"
-          $p = Start-Process "$d\n27he01w.exe" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -Wait -PassThru
-          Write-Host "Entpacken Code $($p.ExitCode)"
-          Get-ChildItem $x -Recurse -Filter *.inf | ForEach-Object { Write-Host $_.FullName }
-          $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-          & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$s = Get-AuthenticodeSignature -LiteralPath '$d\n27he01w.exe'; if (`$s.Status -eq 'Valid') { `$s.SignerCertificate.Subject }"
-          Write-Host "PS5 Code $LASTEXITCODE"
+          [xml]$c = (Invoke-WebRequest 'https://download.lenovo.com/catalog/81C3_Win10.xml' -UseBasicParsing).Content
+          foreach ($p in $c.packages.package) {
+            try {
+              $t = (Invoke-WebRequest $p.location -UseBasicParsing).Content
+              [xml]$x = $t.TrimStart([char]0xFEFF)
+              $pk = $x.Package
+              $drv = @($pk.DetectInstall.SelectNodes('.//_Driver'))
+              Write-Host ("{0} | typ {1} | {2} | ids {3} | ver {4} | extract: {5} | file {6}" -f $pk.id, $pk.PackageType.type, $pk.Title.Desc.'#text', ($drv | ForEach-Object { $_.HardwareID.Count } | Measure-Object -Sum).Sum, ($drv | Select-Object -First 1).Version, $pk.ExtractCommand, $pk.Files.Installer.File.Name)
+            } catch { Write-Host "$($p.location): $($_.Exception.Message)" }
+          }
+          $pk = 'https://download.lenovo.com/consumer/mobiles/i3y801af_2_.xml'
+          Write-Host ((Invoke-WebRequest $pk -UseBasicParsing).Content.Substring(0, 2500))
