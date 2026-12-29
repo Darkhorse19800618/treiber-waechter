@@ -20,7 +20,7 @@ jobs:
           $o = "$env:RUNNER_TEMP\dellx"; New-Item -ItemType Directory $o -Force | Out-Null
           & "$env:SystemRoot\System32\expand.exe" "$d\c.cab" "-F:*" "$o" | ForEach-Object { Write-Host $_ }
           Get-ChildItem $o | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
-          $f = Get-ChildItem $o -Filter *.xml | Select-Object -First 1
+          $f = Get-ChildItem $o | Select-Object -First 1
           $bytes = [IO.File]::ReadAllBytes($f.FullName); Write-Host ("BOM " + $bytes[0] + " " + $bytes[1])
           $txt = [IO.File]::ReadAllText($f.FullName)
           Write-Host $txt.Substring(0, 800)
