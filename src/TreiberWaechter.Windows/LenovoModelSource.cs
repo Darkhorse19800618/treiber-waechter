@@ -146,6 +146,7 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
             var (code, text) = DriverBackup.Run(exe, string.Format(package.ExtractArguments, extractDir), TimeSpan.FromMinutes(15));
             if (code != 0) return new(InstallResult.Fehlgeschlagen, $"Entpacken des Lenovo-Pakets fehlgeschlagen (Code {code}). {text.Trim()}");
 
+            OemInstall.ExpandInnerPackages(extractDir, _log);
             return OemInstall.InstallInfs(extractDir, offer.HardwareId, "Lenovo", _log);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)

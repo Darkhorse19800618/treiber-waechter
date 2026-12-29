@@ -29,6 +29,22 @@ internal static class OemInstall
             : $"Das Paket ist nicht vom Hersteller signiert ({signer}). Es wurde nicht geöffnet.";
     }
 
+    /// <summary>
+    /// Manche Herstellerpakete enthalten statt INF-Dateien nur das Installationsprogramm des Chipherstellers.
+    /// Bekannte, nur entpackende Aufrufe werden dann ausgeführt: Intel SetupChipset.exe „-s -extract“ (Intel-signiert).
+    /// </summary>
+    public static void ExpandInnerPackages(string extractDir, Action<string>? log)
+    {
+        if (Directory.EnumerateFiles(extractDir, "*.inf", SearchOption.AllDirectories).Any()) return;
+        foreach (var setup in Directory.EnumerateFiles(extractDir, "SetupChipset.exe", SearchOption.AllDirectories).Take(1))
+        {
+            if (CheckSigner(setup, "Intel Corporation") is { } bad) { log?.Invoke($"SetupChipset.exe nicht entpackt: {bad}"); return; }
+            var target = Path.Combine(extractDir, "_intel");
+            var (code, text) = DriverBackup.Run(setup, $"-s -extract \"{target}\"", TimeSpan.FromMinutes(3));
+            log?.Invoke($"Intel SetupChipset entpackt (Code {code}). {text.Trim()}");
+        }
+    }
+
     /// <summary>Installiert per pnputil alle entpackten INF-Dateien, in denen die Hardware-ID des Geräts steht.</summary>
     public static InstallOutcome InstallInfs(string extractDir, string hardwareId, string vendor, Action<string>? log)
     {

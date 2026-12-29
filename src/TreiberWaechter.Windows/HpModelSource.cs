@@ -164,6 +164,7 @@ public sealed class HpModelSource : IDriverSource, IDisposable
             _log?.Invoke($"HP-Paket entpackt (Code {code}).");
             if (!Directory.EnumerateFiles(extractDir, "*.inf", SearchOption.AllDirectories).Any())
                 return new(InstallResult.Fehlgeschlagen, $"Entpacken des HP-Pakets fehlgeschlagen (Code {code}). {text.Trim()}");
+            OemInstall.ExpandInnerPackages(extractDir, _log);
             return OemInstall.InstallInfs(extractDir, offer.HardwareId, "HP", _log);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)

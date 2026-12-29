@@ -152,6 +152,7 @@ public sealed class DellModelSource : IDriverSource, IDisposable
             // Dell Update Package: /s /e= entpackt nur, ohne etwas zu installieren.
             var (code, text) = DriverBackup.Run(exe, $"/s /e=\"{extractDir}\"", TimeSpan.FromMinutes(15));
             if (code != 0) return new(InstallResult.Fehlgeschlagen, $"Entpacken des Dell-Pakets fehlgeschlagen (Code {code}). {text.Trim()}");
+            OemInstall.ExpandInnerPackages(extractDir, _log);
             return OemInstall.InstallInfs(extractDir, offer.HardwareId, "Dell", _log);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
