@@ -14,7 +14,8 @@ internal sealed class MainForm : Form
     private readonly Label _activity = new() { Dock = DockStyle.Top, AutoSize = true, Visible = false, Padding = new Padding(10, 3, 8, 3) };
     // Rückmeldung nach jedem Lauf: abgeschlossen, installiert, fehlgeschlagen – bleibt stehen, bis man sie schließt.
     private readonly Panel _result = new() { Dock = DockStyle.Top, Visible = false, Padding = new Padding(10, 6, 8, 6) };
-    private readonly Label _resultText = new() { Dock = DockStyle.Fill, AutoSize = false };
+    // Textfeld statt Label: lange Ergebnislisten lassen sich rollen statt abgeschnitten zu werden.
+    private readonly TextBox _resultText = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical, TabStop = false, WordWrap = true };
     private readonly Button _resultClose = new() { Text = "Schließen", AutoSize = true, Dock = DockStyle.Right };
     private DateTime _shownRunUtc = DateTime.MinValue;
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 10_000 };
@@ -206,16 +207,20 @@ internal sealed class MainForm : Form
         // Beim Öffnen des Fensters nur frische Ergebnisse zeigen, keine von gestern.
         if (firstLook && run.FinishedUtc < DateTime.UtcNow.AddMinutes(-30)) return;
 
-        var bad = run.Items.Any(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt);
-        var installed = run.Items.Any(i => i.Kind is HistoryKind.Installiert or HistoryKind.NeustartNoetig);
+        var failedCount = run.Items.Count(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt);
+        var okCount = run.Items.Count(i => i.Kind is HistoryKind.Installiert or HistoryKind.NeustartNoetig);
+        var rebootCount = run.Items.Count(i => i.Kind is HistoryKind.NeustartNoetig);
         var time = run.FinishedUtc.ToLocalTime().ToString("HH:mm");
+        var reboot = rebootCount > 0 ? $" {rebootCount} davon wirken erst nach einem Neustart." : "";
         var lines = new List<string>
         {
-            bad ? $"⚠ Prüfung um {time} Uhr abgeschlossen, aber nicht alles hat geklappt."
-            : installed ? $"✓ Prüfung um {time} Uhr abgeschlossen, Treiber aktualisiert."
+            failedCount > 0 && okCount > 0 ? $"⚠ Prüfung um {time} Uhr: {okCount} von {okCount + failedCount} Updates installiert, {failedCount} nicht.{reboot}"
+            : failedCount > 0 ? $"⚠ Prüfung um {time} Uhr: {failedCount} Updates nicht installiert."
+            : okCount > 0 ? $"✓ Prüfung um {time} Uhr: {okCount} Updates installiert.{reboot}"
             : $"✓ Prüfung um {time} Uhr abgeschlossen: {run.Summary}",
         };
-        foreach (var i in run.Items)
+        // Probleme zuerst, damit man sie nicht suchen muss.
+        foreach (var i in run.Items.OrderBy(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt ? 0 : 1))
         {
             var versions = i.OldVersion is not null && i.NewVersion is not null ? $" ({i.OldVersion} → {i.NewVersion})" : "";
             lines.Add(i.Kind switch
@@ -228,8 +233,12 @@ internal sealed class MainForm : Form
             });
         }
         _resultText.Text = string.Join(Environment.NewLine, lines);
-        _result.Height = Math.Min(220, 16 + lines.Count * (Font.Height + 4));
-        _result.BackColor = bad ? Color.FromArgb(253, 231, 231) : installed ? Color.FromArgb(226, 245, 228) : Color.FromArgb(232, 240, 252);
+        _result.Height = Math.Min(Font.Height * 10, 16 + lines.Count * (Font.Height + 2));
+        // Rot nur, wenn nichts geklappt hat; gemischt gelb; alles gut grün.
+        _result.BackColor = failedCount > 0 && okCount == 0 ? Color.FromArgb(253, 231, 231)
+            : failedCount > 0 ? Color.FromArgb(255, 244, 214)
+            : okCount > 0 ? Color.FromArgb(226, 245, 228) : Color.FromArgb(232, 240, 252);
+        _resultText.BackColor = _result.BackColor;
         _result.Visible = true;
     }
 

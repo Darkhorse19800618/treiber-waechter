@@ -202,6 +202,7 @@ public sealed class UpdateEngine
         var waiting = 0;
         var restorePointDone = false;
         var deferred = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var doneInRun = new Dictionary<string, (string Name, bool Reboot)>(StringComparer.OrdinalIgnoreCase);
         _deferredReason = null;
         _itemIndex = 0;
         _itemTotal = Math.Max(1, plan.Count(p => p.Decision.Kind == DecisionKind.Installieren));
@@ -262,8 +263,39 @@ public sealed class UpdateEngine
                 restorePointDone = true;
             }
 
+            // Ein Treiberpaket gilt oft für mehrere Geräte (zwei I2C-Controller, PCI und SMBUS …). pnputil richtet es
+            // dann beim ersten Gerät für alle ein; beim zweiten noch einmal zu installieren, meldet Windows als Fehler.
+            if (doneInRun.TryGetValue(offer.Key, out var first))
+            {
+                var current = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, device.InstanceId));
+                var sameVersion = current?.Driver?.Version is { } cv && DriverVersion.Parse(cv) is { } a && a == DriverVersion.Parse(offer.DriverVersion);
+                if (sameVersion || first.Reboot)
+                {
+                    if (first.Reboot && !sameVersion)
+                    {
+                        _state.Update(s => s with { PendingVerifications = [.. s.PendingVerifications, Pending(device, offer, null)] });
+                        _history.Add(Entry(HistoryKind.NeustartNoetig, device, offer,
+                            $"Zusammen mit „{first.Name}“ installiert (dasselbe Treiberpaket). Wirksam nach dem nächsten Neustart."));
+                    }
+                    else
+                    {
+                        _history.Add(Entry(HistoryKind.Installiert, device, offer,
+                            $"Zusammen mit „{first.Name}“ installiert (dasselbe Treiberpaket), Gerät arbeitet normal."));
+                        ResetFailures(offer.Key, device.InstanceId);
+                    }
+                    installed++;
+                    _itemIndex++;
+                    continue;
+                }
+            }
+
             var source = _sources.First(s => s.Id == offer.SourceId);
-            if (await InstallOneAsync(device, offer, source, ct)) installed++;
+            if (await InstallOneAsync(device, offer, source, ct))
+            {
+                installed++;
+                var reboot = State.PendingVerifications.Any(p => p.OfferKey == offer.Key && Same(p.InstanceId, device.InstanceId));
+                doneInRun.TryAdd(offer.Key, (device.Name, reboot));
+            }
             else failed++;
             _itemIndex++;
         }

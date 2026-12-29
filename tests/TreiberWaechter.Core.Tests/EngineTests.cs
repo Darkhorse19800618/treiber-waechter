@@ -24,6 +24,8 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
     public bool KeepOldDriver { get; set; }
     /// <summary>Fehlschlag gilt als endgültig (Paket enthält keinen Treiber für das Gerät).</summary>
     public bool NotApplicable { get; set; }
+    /// <summary>Wie pnputil: ein Paket aktualisiert alle Geräte, für die es gilt.</summary>
+    public bool UpdatesAllDevicesOfPackage { get; set; }
 
     public Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct) =>
         ThrowOnSearch ? throw new InvalidOperationException("Dienst nicht erreichbar") : Task.FromResult<IReadOnlyList<DriverOffer>>(Offers.ToList());
@@ -33,13 +35,17 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
         Installed.Add(offer);
         if (NextResult != InstallResult.Fehlgeschlagen && !KeepOldDriver)
         {
-            var i = inventory.Devices.FindIndex(d => d.Matches(offer.HardwareId));
-            var d = inventory.Devices[i];
-            inventory.Devices[i] = d with
+            var ids = UpdatesAllDevicesOfPackage ? Offers.Where(o => o.OfferId == offer.OfferId).Select(o => o.HardwareId).ToList() : [offer.HardwareId];
+            foreach (var id in ids)
             {
-                ProblemCode = ProblemAfterInstall,
-                Driver = new InstalledDriver { Version = offer.DriverVersion, Date = offer.DriverDate, IsSigned = true, InfName = "oem99.inf" },
-            };
+                var i = inventory.Devices.FindIndex(d => d.Matches(id));
+                var d = inventory.Devices[i];
+                inventory.Devices[i] = d with
+                {
+                    ProblemCode = ProblemAfterInstall,
+                    Driver = new InstalledDriver { Version = offer.DriverVersion, Date = offer.DriverDate, IsSigned = true, InfName = "oem99.inf" },
+                };
+            }
         }
         return Task.FromResult(new InstallOutcome(NextResult, NextResult.ToString(), NotApplicable));
     }
@@ -257,6 +263,21 @@ public sealed class EngineTests : IDisposable
         _source.NextResult = InstallResult.Fehlgeschlagen;
         Assert.Equal("6 fehlgeschlagen.", await _engine.RunCycleAsync(false, CancellationToken.None));
         Assert.Equal(6, _source.Installed.Count);
+    }
+
+    [Fact]
+    public async Task Second_device_of_same_package_counts_as_installed()
+    {
+        _inventory.Devices.Add(new DeviceInfo
+        {
+            InstanceId = "PCI\\GPU2", Name = "Zweite Grafik", DeviceClass = "Display", HardwareIds = ["HW_GPU2"],
+            Driver = new InstalledDriver { Version = "1.0.0.0", Date = new DateTime(2025, 1, 1), IsSigned = true, InfName = "oem3.inf" },
+        });
+        _source.Offers.Add(_source.Offers[0] with { HardwareId = "HW_GPU2" });
+        _source.UpdatesAllDevicesOfPackage = true;
+        Assert.Equal("2 installiert.", await _engine.RunCycleAsync(false, CancellationToken.None));
+        Assert.Single(_source.Installed);
+        Assert.Contains(History, h => h.Kind == HistoryKind.Installiert && h.Message.Contains("Zusammen mit"));
     }
 
     [Fact]
