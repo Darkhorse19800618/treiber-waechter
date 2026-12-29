@@ -1,4 +1,4 @@
-# erkundung 80VV b
+# erkundung Lenovo-Chipsatz
 name: Erkundung Herstellerquellen
 # Von Hand starten (oder bei Änderung dieser Datei): Erkundungen für neue Herstellerquellen.
 on:
@@ -16,27 +16,26 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Katalog-Leser gegen echte Dateien
-        run: dotnet run --project tools/TreiberWaechter.Erkundung -c Release
-      - name: Realtek DriverVer
+      - name: Lenovo-Chipsatzpaket 80VV entpacken
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
-          $d = "$env:RUNNER_TEMP\rt"; New-Item -ItemType Directory $d -Force | Out-Null
-          Invoke-WebRequest 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2026/12/c58ef5cc-bd41-4c9d-a936-7d5621751962_e3217ccc19ca6f3562a0af898c7f5796ddcba832.cab' -OutFile "$d\r.cab" -UseBasicParsing
-          & "$env:SystemRoot\System32\expand.exe" "$d\r.cab" "-F:HDXMSI.inf" "$d" | Out-Null
-          Get-ChildItem $d -Recurse -Filter *.inf | ForEach-Object { Write-Host $_.FullName; Select-String -Path $_.FullName -Pattern 'DriverVer' | ForEach-Object { Write-Host $_.Line } }
-      - name: Microsoft-Katalog Peripherie
-        shell: pwsh
-        run: |
-          $ProgressPreference = 'SilentlyContinue'
-          $qs = 'VID_046D&PID_C53F','VID_046D&PID_C539','VID_046D&PID_C52B','VID_046D&PID_C548','VID_046D&PID_C328','VID_046D','Logitech','Razer','Corsair','SteelSeries','HyperX','Wacom','Elgato','Creative Technology','Focusrite','VID_04F9','VID_04A9','VID_04B8','VID_03F0','VID_045E&PID_0B12','VID_054C&PID_0CE6','VID_1532','VID_1B1C','VID_1038','VID_056A','VID_0FD9','VID_041E','VID_1235','VID_0B05','VID_1462','VID_2109','VID_0BDA','VID_8087'
-          foreach ($q in $qs) {
-            try {
-              $r = Invoke-WebRequest ("https://www.catalog.update.microsoft.com/Search.aspx?q=" + [uri]::EscapeDataString($q)) -UseBasicParsing -TimeoutSec 60
-              $titles = [regex]::Matches($r.Content, '(?s)<a [^>]*id=''(\w{8}-\w{4}-\w{4}-\w{4}-\w{12})_link''[^>]*>\s*(.*?)\s*</a>') | ForEach-Object { $_.Groups[2].Value.Trim() }
-              $count = [regex]::Match($r.Content, 'id="searchDuration"[^>]*>([^<]*)').Groups[1].Value
-              $total = [regex]::Match($r.Content, '(\d[\d,]*) results?\b|\((\d+)\)').Value
-              Write-Host ("{0}: {1} Treffer {2} | {3}" -f $q, $titles.Count, $total, (($titles | Select-Object -First 4) -join ' || '))
-            } catch { Write-Host "$q : $($_.Exception.Message)" }
+          $d = "$env:RUNNER_TEMP\lc"; New-Item -ItemType Directory $d -Force | Out-Null
+          $cat = (Invoke-WebRequest 'https://download.lenovo.com/catalog/80VV_Win10.xml' -UseBasicParsing).Content.TrimStart([char]0xFEFF)
+          $loc = ([regex]::Matches($cat, '<location>([^<]*czm703af[^<]*)</location>') | Select-Object -First 1).Groups[1].Value
+          Write-Host "Beschreibung: $loc"
+          $desc = (Invoke-WebRequest $loc -UseBasicParsing).Content.TrimStart([char]0xFEFF)
+          $name = [regex]::Match($desc, '(?s)<Installer>.*?<Name>([^<]+)</Name>').Groups[1].Value
+          $cmd = [regex]::Match($desc, '(?s)<ExtractCommand>([^<]*)</ExtractCommand>').Groups[1].Value
+          Write-Host "Datei: $name  Entpacken: $cmd"
+          $url = $loc.Substring(0, $loc.LastIndexOf('/') + 1) + $name
+          Invoke-WebRequest $url -OutFile "$d\$name" -UseBasicParsing
+          $x = "$d\x"
+          Start-Process "$d\$name" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -Wait
+          Get-ChildItem $x -Recurse -Filter *.inf | ForEach-Object { Write-Host "INF: $($_.FullName.Substring($x.Length))" }
+          foreach ($id in 'DEV_5904','DEV_9D10','DEV_9D14','DEV_9D15','DEV_9D21','DEV_9D23','DEV_9D31','DEV_9D58') {
+            $hits = Get-ChildItem $x -Recurse -Filter *.inf | Select-String -Pattern $id -SimpleMatch | Select-Object -First 3
+            foreach ($h in $hits) { Write-Host "$id -> $($h.Filename): $($h.Line.Trim())" }
+            if (-not $hits) { Write-Host "$id -> nichts" }
           }
+          Get-ChildItem $x -Recurse -Filter *.inf | Select-Object -First 1 | ForEach-Object { Select-String -Path $_.FullName -Pattern 'DriverVer' | ForEach-Object { Write-Host $_.Line } }
