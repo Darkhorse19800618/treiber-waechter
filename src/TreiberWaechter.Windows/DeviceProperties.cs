@@ -22,7 +22,26 @@ internal static class DeviceProperties
     // DEVPKEY_Device_DriverInfPath: z. B. oem42.inf
     private static readonly DevPropKey DriverInfPathKey = new() { Fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), Pid = 5 };
 
+    // DEVPKEY_Device_DriverDate: Datum aus DriverVer der INF (FILETIME).
+    private static readonly DevPropKey DriverDateKey = new() { Fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), Pid = 2 };
+    private const uint DevpropTypeFiletime = 0x10;
+
     public static string? DriverVersion(string instanceId) => Read(instanceId, DriverVersionKey);
+
+    public static DateTime? DriverDate(string instanceId)
+    {
+        try
+        {
+            if (CM_Locate_DevNodeW(out var inst, instanceId, 0) != CrSuccess) return null;
+            var key = DriverDateKey;
+            uint size = 8;
+            var buffer = new byte[8];
+            if (CM_Get_DevNode_PropertyW(inst, ref key, out var type, buffer, ref size, 0) != CrSuccess || type != DevpropTypeFiletime || size != 8) return null;
+            // Das Datum ist als Mitternacht UTC gespeichert; nur der Tag zählt.
+            return DateTime.FromFileTimeUtc(BitConverter.ToInt64(buffer, 0)).Date;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or ArgumentOutOfRangeException) { return null; }
+    }
     public static string? DriverInf(string instanceId) => Read(instanceId, DriverInfPathKey);
 
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]

@@ -36,7 +36,7 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                     {
                         // WMI hinkt nach einer Installation manchmal hinterher; cfgmgr32 zeigt den Stand sofort.
                         Version = DeviceProperties.DriverVersion(id) ?? mo["DriverVersion"] as string,
-                        Date = ParseCimDate(mo["DriverDate"] as string),
+                        Date = DeviceProperties.DriverDate(id) ?? ParseCimDate(mo["DriverDate"] as string),
                         Provider = mo["DriverProviderName"] as string,
                         InfName = DeviceProperties.DriverInf(id) ?? inf,
                         IsSigned = mo["IsSigned"] as bool? ?? false,
