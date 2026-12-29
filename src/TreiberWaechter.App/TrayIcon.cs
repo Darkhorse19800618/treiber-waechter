@@ -34,7 +34,7 @@ internal sealed partial class TrayIcon : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Infobereich-Symbol beenden", null, (_, _) => ExitThread());
 
-        _icon = new NotifyIcon { Icon = AppIcon, Text = "Treiber-Wächter", ContextMenuStrip = menu, Visible = true };
+        _icon = new NotifyIcon { Icon = AppIcon, Text = Texts.ProductTitle, ContextMenuStrip = menu, Visible = true };
         _icon.DoubleClick += (_, _) => ShowWindow();
 
         _lastSeenUtc = ReadLastSeen() ?? DateTime.UtcNow;

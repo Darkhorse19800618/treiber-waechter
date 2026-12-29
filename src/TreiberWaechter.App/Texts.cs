@@ -5,6 +5,13 @@ namespace TreiberWaechter.App;
 /// <summary>Verständliche deutsche Bezeichnungen (N10).</summary>
 internal static class Texts
 {
+    /// <summary>Programmversion aus Directory.Build.props, z. B. 0.4.3.</summary>
+    public static readonly string Version =
+        (System.Reflection.Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "?").Split('+')[0];
+
+    public static string ProductTitle => $"Treiber-Wächter {Version}";
+
     public static string State(DeviceState s) => s switch
     {
         DeviceState.Aktuell => "Aktuell",

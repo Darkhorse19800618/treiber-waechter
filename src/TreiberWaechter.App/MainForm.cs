@@ -38,7 +38,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "Treiber-Wächter";
+        Text = Texts.ProductTitle;
         Icon = TrayIcon.AppIcon;
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(1200, 720);

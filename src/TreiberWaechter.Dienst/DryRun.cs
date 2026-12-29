@@ -14,6 +14,9 @@ internal static class DryRun
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Console.WriteLine("Treiber-Wächter Testlauf (es wird nichts installiert)");
         Console.WriteLine(new string('-', 60));
+        var version = (System.Reflection.Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "?").Split('+')[0];
+        Console.WriteLine($"Treiber-Wächter {version}");
         var build = Environment.OSVersion.Version.Build;
         Console.WriteLine($"Windows-Build {build}");
         if (build < 19045)
@@ -49,6 +52,7 @@ internal static class DryRun
             var model = SystemModel.Read();
             File.WriteAllLines(idFile, new[]
             {
+                $"# Treiber-Wächter {version}",
                 $"# Windows-Build {Environment.OSVersion.Version.Build}",
                 $"# PC-Hersteller: {model.Manufacturer}",
                 $"# Modell: {model.Model} | Produkt: {model.ProductName} | Version: {model.ProductVersion} | SKU: {model.Sku} | Mainboard: {model.BaseBoard}",
