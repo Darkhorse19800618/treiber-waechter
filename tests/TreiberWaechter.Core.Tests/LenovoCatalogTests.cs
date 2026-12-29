@@ -85,3 +85,23 @@ public class LenovoCatalogTests
         Assert.Equal(["https://download.lenovo.com/catalog/81C3_Win10.xml"], LenovoCatalog.CatalogUrls("81C3", 19045));
     }
 }
+
+public class NewerButLessSpecificTests
+{
+    [Fact]
+    public void Meldet_neueren_Treiber_den_Windows_nicht_nimmt()
+    {
+        var device = new DeviceInfo
+        {
+            InstanceId = "HDAUDIO\\X", Name = "Realtek",
+            HardwareIds = [@"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_1462EC56&REV_1004", @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_1462EC56"],
+            Driver = new InstalledDriver { Version = "6.0.9980.1", MatchedHardwareId = @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_1462EC56&REV_1004" },
+        };
+        var offer = new DriverOffer { SourceId = "hersteller", OfferId = "a", Title = "Realtek", HardwareId = @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_1462EC56", DriverVersion = "6.0.10066.1" };
+        Assert.Null(UpdatePlanner.PickBest(device, [offer], _ => 1));
+        Assert.Equal("6.0.10066.1", UpdatePlanner.NewerButLessSpecific(device, [offer])?.DriverVersion);
+        var same = device with { Driver = device.Driver with { MatchedHardwareId = @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_1462EC56" } };
+        Assert.NotNull(UpdatePlanner.PickBest(same, [offer], _ => 1));
+        Assert.Null(UpdatePlanner.NewerButLessSpecific(same, [offer]));
+    }
+}

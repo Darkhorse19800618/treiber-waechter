@@ -39,7 +39,8 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                         Provider = mo["DriverProviderName"] as string,
                         InfName = inf,
                         IsSigned = mo["IsSigned"] as bool? ?? false,
-                        MatchedHardwareId = mo["HardWareID"] as string,
+                        // WMI meldet hier nicht immer die zugeordnete ID; cfgmgr32 ist maßgeblich.
+                        MatchedHardwareId = DeviceProperties.MatchingId(id) ?? mo["HardWareID"] as string,
                     };
                 }
             }

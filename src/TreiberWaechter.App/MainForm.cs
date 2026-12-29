@@ -249,6 +249,7 @@ internal sealed class MainForm : Form
             }
         }
         _devices.EndUpdate();
+        FitColumns(_devices);
         UpdateDeviceButtons();
     }
 
@@ -285,6 +286,7 @@ internal sealed class MainForm : Form
             });
         }
         _history.EndUpdate();
+        FitColumns(_history);
     }
 
     private void FillBackups(List<BackupRecord> backups)
@@ -298,6 +300,7 @@ internal sealed class MainForm : Form
             ]) { Tag = b });
         }
         _backups.EndUpdate();
+        FitColumns(_backups);
         _rollback.Enabled = false;
     }
 
@@ -340,10 +343,36 @@ internal sealed class MainForm : Form
     private bool Confirm(string text) =>
         MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
 
+    /// <summary>
+    /// Macht jede Spalte so breit, dass Überschrift und Inhalt ganz lesbar sind (auch bei hoher Bildschirmskalierung).
+    /// Spalten werden nur breiter, nie schmaler, damit selbst gezogene Breiten bleiben.
+    /// </summary>
+    private static void FitColumns(ListView list)
+    {
+        if (list.Columns.Count == 0) return;
+        var wanted = new int[list.Columns.Count];
+        var known = list.Columns.Cast<ColumnHeader>().Select(c => Math.Max(c.Width, c.Tag is int t ? t : 0)).ToArray();
+        list.AutoResizeColumns(ColumnHeaderAutoResizeStyle.HeaderSize);
+        for (var i = 0; i < wanted.Length; i++) wanted[i] = list.Columns[i].Width;
+        if (list.Items.Count > 0)
+        {
+            list.AutoResizeColumns(ColumnHeaderAutoResizeStyle.ColumnContent);
+            for (var i = 0; i < wanted.Length; i++) wanted[i] = Math.Max(wanted[i], list.Columns[i].Width);
+        }
+        var pad = list.LogicalToDeviceUnits(16);
+        for (var i = 0; i < wanted.Length; i++)
+        {
+            list.Columns[i].Width = Math.Max(wanted[i] + pad, known[i]);
+            list.Columns[i].Tag = list.Columns[i].Width;
+        }
+    }
+
     private static ListView NewList(params (string Title, int Width)[] columns)
     {
         var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
-        foreach (var (title, width) in columns) list.Columns.Add(title, width);
+        foreach (var (title, width) in columns) list.Columns.Add(title, list.LogicalToDeviceUnits(width));
+        // Selbst gezogene Breiten merken, damit die Anpassung sie nicht zurücksetzt.
+        list.ColumnWidthChanged += (_, e) => list.Columns[e.ColumnIndex].Tag = list.Columns[e.ColumnIndex].Width;
         return list;
     }
 

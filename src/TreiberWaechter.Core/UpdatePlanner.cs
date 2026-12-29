@@ -74,6 +74,12 @@ public static class UpdatePlanner
     /// Baugruppe, der allgemeine Intel-Treiber nur über den Chip), behält Windows den installierten, auch wenn der
     /// neue jünger ist. Solche Angebote ließen sich nur erzwingen; das tut der Treiber-Wächter nicht.
     /// </summary>
+    /// <summary>Das neueste neuere Angebot, das nur deshalb nicht angeboten wird, weil der installierte Treiber genauer passt.</summary>
+    public static DriverOffer? NewerButLessSpecific(DeviceInfo device, IEnumerable<DriverOffer> offers) =>
+        offers.Where(o => device.Matches(o.HardwareId) && DriverVersion.IsNewer(o, device.Driver) && InstalledMatchesMoreSpecifically(device, o))
+            .OrderByDescending(o => DriverVersion.Parse(o.DriverVersion) ?? new Version(0, 0))
+            .FirstOrDefault();
+
     public static bool InstalledMatchesMoreSpecifically(DeviceInfo device, DriverOffer offer) =>
         device.Driver?.MatchedHardwareId is { Length: > 0 } installed &&
         Specificity(device, installed) < Specificity(device, offer.HardwareId);

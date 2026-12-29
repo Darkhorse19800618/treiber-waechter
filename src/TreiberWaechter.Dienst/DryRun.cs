@@ -52,7 +52,8 @@ internal static class DryRun
             var idLines = devices
                 .Where(d => d.Driver?.Provider is not { } p || !p.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) || IsPeripheral(d))
                 .OrderBy(d => d.DeviceClass)
-                .Select(d => $"{d.DeviceClass}\t{d.Driver?.Version ?? "-"}\t{string.Join(" | ", d.HardwareIds.Take(3))}");
+                .Select(d => $"{d.DeviceClass}\t{d.Driver?.Version ?? "-"}\t{string.Join(" | ", d.HardwareIds.Take(3))}" +
+                             (d.Driver?.MatchedHardwareId is { Length: > 0 } m ? $"\tzugeordnet über {m}" : ""));
             // Erste Zeile: Windows-Build, damit klar ist, für welche Windows-Version Treiber gesucht werden.
             var model = SystemModel.Read();
             File.WriteAllLines(idFile, new[]

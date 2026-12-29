@@ -181,7 +181,14 @@ public sealed class UpdateEngine
             var offer = UpdatePlanner.PickBest(device, offers.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)), RankOf);
             var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved, firstSeen.GetValueOrDefault(offer.Key));
             if (offer is not null && decision is not null) plan.Add((device, offer, decision));
-            dtos.Add(ToDto(device, offer, decision, settings));
+            var dto = ToDto(device, offer, decision, settings);
+            if (offer is null && dto.Note is null && UpdatePlanner.NewerButLessSpecific(device, offers) is { } blocked)
+                dto = dto with
+                {
+                    Note = $"Version {blocked.DriverVersion} gefunden, aber Windows behält den installierten Treiber, weil er genauer zu diesem Gerät passt " +
+                           $"(über {device.Driver?.MatchedHardwareId}). Eine Installation würde nichts ändern.",
+                };
+            dtos.Add(dto);
         }
 
         _status = _status with { Devices = dtos };
