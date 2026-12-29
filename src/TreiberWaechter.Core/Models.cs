@@ -98,7 +98,8 @@ public enum InstallResult
     Fehlgeschlagen,
 }
 
-public sealed record InstallOutcome(InstallResult Result, string Message);
+/// <param name="NotApplicable">Das Paket enthält für dieses Gerät gar keinen Treiber; ein neuer Versuch ist sinnlos.</param>
+public sealed record InstallOutcome(InstallResult Result, string Message, bool NotApplicable = false);
 
 /// <summary>Gesicherter Treiberstand eines Geräts vor einer Installation.</summary>
 public sealed record BackupRecord

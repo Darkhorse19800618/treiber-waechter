@@ -163,7 +163,10 @@ public sealed record EngineState
     /// <summary>Bereits im Verlauf als „gefunden“ gemeldete Angebote, damit nichts doppelt gemeldet wird.</summary>
     public List<string> AnnouncedOffers { get; init; } = [];
     /// <summary>Zahl der fehlgeschlagenen Installationen je Angebot. Ab 3 Versuchen wird nicht mehr versucht.</summary>
+    /// <remarks>Schlüssel: „Quelle:ID|Geräte-Instanz“, denn ein Paket kann für mehrere Geräte gelten.</remarks>
     public Dictionary<string, int> FailedAttempts { get; init; } = [];
+    /// <summary>Letzter Fehlergrund je Schlüssel aus <see cref="FailedAttempts"/>.</summary>
+    public Dictionary<string, string> FailedReasons { get; init; } = [];
     /// <summary>Wann ein Angebot (Quelle:ID) auf diesem PC zum ersten Mal gefunden wurde. Ab da läuft die Wartezeit.</summary>
     public Dictionary<string, DateTime> FirstSeenOffers { get; init; } = [];
 }

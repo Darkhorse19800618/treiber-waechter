@@ -32,9 +32,18 @@ internal static class OemInstall
     /// <summary>Installiert per pnputil alle entpackten INF-Dateien, in denen die Hardware-ID des Geräts steht.</summary>
     public static InstallOutcome InstallInfs(string extractDir, string hardwareId, string vendor, Action<string>? log)
     {
-        var infs = Directory.EnumerateFiles(extractDir, "*.inf", SearchOption.AllDirectories)
-            .Where(f => InfMentions(f, hardwareId)).ToList();
-        if (infs.Count == 0) return new(InstallResult.Fehlgeschlagen, $"Im {vendor}-Paket steht keine INF-Datei für dieses Gerät.");
+        var all = Directory.EnumerateFiles(extractDir, "*.inf", SearchOption.AllDirectories).ToList();
+        if (all.Count == 0)
+            return new(InstallResult.Fehlgeschlagen, $"Das {vendor}-Paket enthält nur ein Installationsprogramm und keine Treiberdateien; es wird nicht ausgeführt.", NotApplicable: true);
+        // INF-Dateien nennen oft nur den Chip (VEN&DEV) ohne SUBSYS oder REV; dann die kürzere Kennung suchen.
+        var infs = new List<string>();
+        foreach (var id in ShorterIds(hardwareId))
+        {
+            infs = all.Where(f => InfMentions(f, id)).ToList();
+            if (infs.Count > 0) break;
+        }
+        if (infs.Count == 0)
+            return new(InstallResult.Fehlgeschlagen, $"Im {vendor}-Paket steht keine INF-Datei für dieses Gerät.", NotApplicable: true);
 
         var reboot = false;
         var installed = false;
@@ -53,6 +62,20 @@ internal static class OemInstall
         return last == ErrorNoMoreItems
             ? new(InstallResult.Fehlgeschlagen, "Windows hat den Treiber für kein Gerät übernommen.")
             : new(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {last}.");
+    }
+
+    /// <summary>PCI\VEN_1&amp;DEV_2&amp;SUBSYS_3&amp;REV_4, dann ohne REV, dann ohne SUBSYS.</summary>
+    internal static IEnumerable<string> ShorterIds(string hardwareId)
+    {
+        yield return hardwareId;
+        var parts = hardwareId.Split('&');
+        for (var n = parts.Length - 1; n >= 2; n--)
+        {
+            var shorter = string.Join('&', parts[..n]);
+            if (parts[n].StartsWith("REV_", StringComparison.OrdinalIgnoreCase) || parts[n].StartsWith("SUBSYS_", StringComparison.OrdinalIgnoreCase))
+                yield return shorter;
+            else break;
+        }
     }
 
     private static bool InfMentions(string inf, string hardwareId)

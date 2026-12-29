@@ -178,7 +178,9 @@ public sealed class UpdateEngine
 
         foreach (var device in devices.OrderBy(d => d.DeviceClass).ThenBy(d => d.Name))
         {
-            var offer = UpdatePlanner.PickBest(device, offers.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)), RankOf);
+            var usable = offers.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)).ToList();
+            var gaveUp = usable.Where(o => GaveUp(state, device, o)).ToList();
+            var offer = UpdatePlanner.PickBest(device, usable.Except(gaveUp), RankOf);
             var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved, firstSeen.GetValueOrDefault(offer.Key));
             if (offer is not null && decision is not null) plan.Add((device, offer, decision));
             var dto = ToDto(device, offer, decision, settings);
@@ -188,6 +190,8 @@ public sealed class UpdateEngine
                     Note = $"Version {blocked.DriverVersion} gefunden, aber Windows behält den installierten Treiber, weil er genauer zu diesem Gerät passt " +
                            $"(über {device.Driver?.MatchedHardwareId}). Eine Installation würde nichts ändern.",
                 };
+            if (offer is null && UpdatePlanner.PickBest(device, gaveUp, RankOf) is { } failedOffer)
+                dto = dto with { Note = GaveUpNote(state, device, failedOffer) };
             dtos.Add(dto);
         }
 
@@ -226,7 +230,7 @@ public sealed class UpdateEngine
                     continue;
             }
 
-            if (State.FailedAttempts.GetValueOrDefault(offer.Key) >= MaxAttemptsPerOffer)
+            if (GaveUp(State, device, offer))
                 continue;
             // Schon installiert, wartet nur noch auf den Neustart.
             if (State.PendingVerifications.Any(p => p.OfferKey == offer.Key && Same(p.InstanceId, device.InstanceId)))
@@ -297,7 +301,7 @@ public sealed class UpdateEngine
             backup = await _backup.BackupAsync(device, ct);
             if (backup is null)
             {
-                RecordFailure(offer);
+                RecordFailure(device, offer, "Der bisherige Treiber konnte nicht gesichert werden.", permanent: false);
                 _history.Add(Entry(HistoryKind.Fehlgeschlagen, device, offer,
                     "Der bisherige Treiber konnte nicht gesichert werden. Ohne Sicherung wird nichts installiert."));
                 return false;
@@ -322,7 +326,7 @@ public sealed class UpdateEngine
 
         if (outcome.Result == InstallResult.Fehlgeschlagen)
         {
-            RecordFailure(offer);
+            RecordFailure(device, offer, outcome.Message, outcome.NotApplicable);
             _history.Add(Entry(HistoryKind.Fehlgeschlagen, device, offer, $"Installation fehlgeschlagen: {outcome.Message} Der bisherige Treiber bleibt aktiv."));
             // Auch nach einem Fehlschlag sicherstellen, dass das Gerät noch läuft.
             var now = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, device.InstanceId));
@@ -421,7 +425,7 @@ public sealed class UpdateEngine
                 Source = SourceName(pending.OfferKey),
                 Message = "Treiber installiert, Gerät arbeitet normal.",
             });
-            ResetFailures(pending.OfferKey);
+            ResetFailures(pending.OfferKey, device.InstanceId);
             return true;
         }
 
@@ -532,12 +536,23 @@ public sealed class UpdateEngine
         }
     }
 
-    public void Approve(string offerKey) =>
+    public void Approve(string offerKey)
+    {
         _state.Update(s => s with
         {
             ApprovedOffers = s.ApprovedOffers.Contains(offerKey) ? s.ApprovedOffers : [.. s.ApprovedOffers, offerKey],
-            FailedAttempts = s.FailedAttempts.Where(kv => kv.Key != offerKey).ToDictionary(),
         });
+        // Wer selbst freigibt, darf es noch einmal versuchen; nur Pakete ohne passenden Treiber bleiben gesperrt.
+        _state.Update(s =>
+        {
+            var retry = s.FailedAttempts.Where(kv => kv.Key.StartsWith(offerKey + "|", StringComparison.OrdinalIgnoreCase) && kv.Value <= MaxAttemptsPerOffer).Select(kv => kv.Key).ToHashSet();
+            return s with
+            {
+                FailedAttempts = s.FailedAttempts.Where(kv => kv.Key != offerKey && !retry.Contains(kv.Key)).ToDictionary(),
+                FailedReasons = s.FailedReasons.Where(kv => !retry.Contains(kv.Key)).ToDictionary(),
+            };
+        });
+    }
 
     public void Exclude(string instanceId, string? offerKey)
     {
@@ -660,15 +675,58 @@ public sealed class UpdateEngine
         try { _backup.Delete(backup); } catch (Exception ex) { _log($"Sicherung nicht gelöscht: {ex.Message}"); }
     }
 
-    private void RecordFailure(DriverOffer offer) =>
+    private static string FailKey(DeviceInfo device, DriverOffer offer) => $"{offer.Key}|{device.InstanceId}";
+
+    private static bool GaveUp(EngineState state, DeviceInfo device, DriverOffer offer) =>
+        state.FailedAttempts.GetValueOrDefault(FailKey(device, offer)) >= MaxAttemptsPerOffer;
+
+    private static string GaveUpNote(EngineState state, DeviceInfo device, DriverOffer offer)
+    {
+        var reason = state.FailedReasons.GetValueOrDefault(FailKey(device, offer)) ?? "";
+        var attempts = state.FailedAttempts.GetValueOrDefault(FailKey(device, offer));
+        return attempts > MaxAttemptsPerOffer
+            ? $"Version {offer.DriverVersion} passt nicht zu diesem Gerät: {reason} Es wird nicht erneut versucht."
+            : $"Version {offer.DriverVersion} nach {attempts} Fehlversuchen nicht mehr versucht: {reason}";
+    }
+
+    /// <summary>Fehlschlag je Gerät zählen; bei <paramref name="permanent"/> sofort aufgeben.</summary>
+    private void RecordFailure(DeviceInfo device, DriverOffer offer, string reason, bool permanent)
+    {
+        var key = FailKey(device, offer);
         _state.Update(s =>
         {
-            var failures = new Dictionary<string, int>(s.FailedAttempts) { [offer.Key] = s.FailedAttempts.GetValueOrDefault(offer.Key) + 1 };
-            return s with { FailedAttempts = failures };
+            var count = permanent ? MaxAttemptsPerOffer + 1 : s.FailedAttempts.GetValueOrDefault(key) + 1;
+            return s with
+            {
+                FailedAttempts = new Dictionary<string, int>(s.FailedAttempts) { [key] = count },
+                FailedReasons = new Dictionary<string, string>(s.FailedReasons) { [key] = reason.Trim() },
+            };
         });
+        var state = State;
+        var note = GaveUp(state, device, offer)
+            ? GaveUpNote(state, device, offer)
+            : $"Letzter Versuch fehlgeschlagen ({state.FailedAttempts[key]} von {MaxAttemptsPerOffer}): {reason.Trim()}";
+        _status = _status with
+        {
+            Devices = _status.Devices.Select(d => Same(d.InstanceId, device.InstanceId)
+                ? GaveUp(state, device, offer)
+                    ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, Note = note }
+                    : d with { Note = note }
+                : d).ToList(),
+        };
+    }
 
-    private void ResetFailures(string offerKey) =>
-        _state.Update(s => s with { FailedAttempts = s.FailedAttempts.Where(kv => kv.Key != offerKey).ToDictionary() });
+    /// <summary>Fehlschläge eines Angebots vergessen (für alle Geräte oder nur eines).</summary>
+    private void ResetFailures(string offerKey, string? instanceId = null)
+    {
+        bool Match(string k) => instanceId is null ? k == offerKey || k.StartsWith(offerKey + "|", StringComparison.OrdinalIgnoreCase)
+                                                   : k.Equals($"{offerKey}|{instanceId}", StringComparison.OrdinalIgnoreCase);
+        _state.Update(s => s with
+        {
+            FailedAttempts = s.FailedAttempts.Where(kv => !Match(kv.Key)).ToDictionary(),
+            FailedReasons = s.FailedReasons.Where(kv => !Match(kv.Key)).ToDictionary(),
+        });
+    }
 
     private string Finish(string result, bool markChecked)
     {
