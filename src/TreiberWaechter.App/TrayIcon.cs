@@ -90,7 +90,7 @@ internal sealed partial class TrayIcon : ApplicationContext
         if (important.Count == 1)
         {
             var e = important[0];
-            Notify($"{e.DeviceName}: {e.Message}", e.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            Notify(string.IsNullOrWhiteSpace(e.DeviceName) ? e.Message : $"{e.DeviceName}: {e.Message}", e.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt ? ToolTipIcon.Warning : ToolTipIcon.Info);
         }
         else
         {

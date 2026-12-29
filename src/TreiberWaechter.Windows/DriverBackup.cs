@@ -151,9 +151,13 @@ public sealed partial class DriverBackup(string backupRoot, Action<string>? log 
                 ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(5));
                 ct.ThrowIfCancellationRequested();
             }
+            // Zweiter Weg: direkt über die Systemwiederherstellungs-API, die einen echten Fehlercode liefert.
+            var (apiOk, apiStatus) = SrClient.Create(description);
+            if (apiOk && NewestRestorePoint() is { } viaApi && viaApi > DateTime.Now.AddHours(-24))
+                return (true, $"Wiederherstellungspunkt vom {viaApi:dd.MM.yyyy HH:mm}.");
             var last = before is { } b ? $" Der letzte vorhandene Punkt ist vom {b:dd.MM.yyyy HH:mm}." : " Es gibt bisher keinen Wiederherstellungspunkt.";
             return (false, code == 0
-                ? "Windows hat den Auftrag angenommen, aber keinen Wiederherstellungspunkt angelegt." + last +
+                ? "Windows hat den Auftrag angenommen, aber keinen Wiederherstellungspunkt angelegt." + last + $" {SrClient.Describe(apiStatus)}" +
                   " Bitte prüfen, ob auf Laufwerk C: genug Speicher für den Computerschutz eingestellt ist (Systemsteuerung, Computerschutz, Konfigurieren)."
                 : $"Windows hat den Wiederherstellungspunkt abgelehnt (Code {code}).{last} Ist der Computerschutz für Laufwerk C: eingeschaltet?");
         }
