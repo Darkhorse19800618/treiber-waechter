@@ -25,7 +25,19 @@ jobs:
           $txt = [IO.File]::ReadAllText($f.FullName)
           Write-Host $txt.Substring(0, 800)
           $i = $txt.IndexOf('ComponentType value="DRVR"'); $j = $txt.LastIndexOf('<SoftwareComponent', $i)
-          Write-Host $txt.Substring($j, 5000)
+          $k = $txt.IndexOf('</SoftwareComponent>', $j)
+          $comp = $txt.Substring($j, $k - $j + 20)
+          $comp -split "`n" | Where-Object { $_ -notmatch '<PCIInfo' } | ForEach-Object { if ($_.Length -gt 900) { Write-Host $_.Substring(0,900) } else { Write-Host $_ } }
+          foreach ($tag in 'PCIInfo','PnPInfo','USBInfo','ACPIInfo','Device ','OperatingSystem osCode') { Write-Host ("$tag : " + ([regex]::Matches($txt, "<$tag")).Count) }
+          Write-Host ('osCodes: ' + (([regex]::Matches($txt, 'osCode="([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' '))
+          $m = [regex]::Match($txt, '<PnPInfo[^>]*>'); Write-Host "PnP Beispiel: $($m.Value)"
+          $dup = [regex]::Match($comp, 'path="([^"]+)"').Groups[1].Value
+          Write-Host "DUP $dup"
+          Invoke-WebRequest "https://downloads.dell.com/$dup" -OutFile "$d\dup.exe" -UseBasicParsing
+          $s = Get-AuthenticodeSignature "$d\dup.exe"; Write-Host "DUP-Signatur $($s.Status) $($s.SignerCertificate.Subject)"
+          Write-Host ('MD5 ' + (Get-FileHash "$d\dup.exe" -Algorithm MD5).Hash)
+          $p = Start-Process "$d\dup.exe" -ArgumentList "/s /e=`"$env:RUNNER_TEMP\dupx`"" -Wait -PassThru; Write-Host "DUP-Entpacken Code $($p.ExitCode)"
+          Get-ChildItem "$env:RUNNER_TEMP\dupx" -Recurse -Filter *.inf | ForEach-Object { Write-Host $_.FullName }
           Write-Host ('Treiber: ' + ([regex]::Matches($txt, 'ComponentType value="DRVR"')).Count)
           Write-Host ('SHA256-Felder: ' + ([regex]::Matches($txt, 'hashSHA256|HashSHA256|Algorithm="SHA256"')).Count)
           Write-Host ('Systeme Beispiel: ' + (([regex]::Matches($txt, '<Model systemID="[^"]+"[^>]*>') | Select-Object -First 5 | ForEach-Object Value) -join ' '))
