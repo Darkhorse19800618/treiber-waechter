@@ -410,7 +410,7 @@ public sealed class EngineTests : IDisposable
         await _engine.RunCycleAsync(false, CancellationToken.None);
         await _engine.RunCycleAsync(false, CancellationToken.None);
         Assert.Single(_source.Installed);
-        Assert.Contains(History, h => h.Kind == HistoryKind.Hinweis && h.Message.Contains("bisherigen behalten"));
+        Assert.Contains(History, h => h.Kind == HistoryKind.Fehlgeschlagen && h.Message.Contains("bisherigen behalten"));
         Assert.DoesNotContain(History, h => h.Kind == HistoryKind.Installiert);
     }
 }

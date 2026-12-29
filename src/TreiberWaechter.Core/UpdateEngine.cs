@@ -370,6 +370,13 @@ public sealed class UpdateEngine
     private async Task<bool> VerifyAsync(PendingVerification pending, CancellationToken ct)
     {
         var device = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, pending.InstanceId));
+        // Windows wechselt den Treiber manchmal erst nach einigen Sekunden; vor einem Urteil noch zweimal nachsehen.
+        for (var retry = 0; retry < 2 && device is { HasProblem: false } && pending.OldVersion is not null &&
+                            device.Driver?.Version == pending.OldVersion && pending.NewVersion != pending.OldVersion; retry++)
+        {
+            await Task.Delay(_verifyDelay, _time, ct);
+            device = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, pending.InstanceId));
+        }
         if (device is null)
         {
             _history.Add(new HistoryEntry
@@ -389,13 +396,13 @@ public sealed class UpdateEngine
             ExcludeOffer(device, pending.OfferKey, pending.NewVersion, "Windows hat den bisherigen Treiber behalten.");
             _history.Add(new HistoryEntry
             {
-                Kind = HistoryKind.Hinweis,
+                Kind = HistoryKind.Fehlgeschlagen,
                 DeviceName = device.Name,
                 InstanceId = device.InstanceId,
                 OldVersion = pending.OldVersion,
                 NewVersion = pending.NewVersion,
                 Source = SourceName(pending.OfferKey),
-                Message = "Windows hat den neuen Treiber nicht übernommen und den bisherigen behalten. Diese Version wird nicht erneut versucht.",
+                Message = "Windows hat den neuen Treiber nicht übernommen und den bisherigen behalten. Diese Version wird nicht erneut versucht. Details schreibt Testlauf.cmd in die Diagnose-Datei auf dem Desktop.",
             });
             return false;
         }
@@ -622,6 +629,13 @@ public sealed class UpdateEngine
                 },
             ],
         });
+        // Anzeige sofort anpassen, damit das Gerät nicht weiter „Update verfügbar“ zeigt.
+        _status = _status with
+        {
+            Devices = _status.Devices.Select(d => Same(d.InstanceId, device.InstanceId) && d.OfferKey == offerKey
+                ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, Note = $"Version {version} nicht übernommen: {reason}" }
+                : d).ToList(),
+        };
     }
 
     private void AddBackup(BackupRecord backup)

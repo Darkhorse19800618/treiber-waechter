@@ -17,6 +17,13 @@ internal static class DeviceProperties
 
     // DEVPKEY_Device_MatchingDeviceId: die Hardware- oder kompatible ID, über die Windows den Treiber zugeordnet hat.
     private static readonly DevPropKey MatchingDeviceId = new() { Fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), Pid = 8 };
+    // DEVPKEY_Device_DriverVersion: die Version des Treibers, den das Gerät gerade benutzt (sofort aktuell, anders als WMI).
+    private static readonly DevPropKey DriverVersionKey = new() { Fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), Pid = 3 };
+    // DEVPKEY_Device_DriverInfPath: z. B. oem42.inf
+    private static readonly DevPropKey DriverInfPathKey = new() { Fmtid = new Guid("a8b865dd-2e3d-4094-ad97-e593a70c75d6"), Pid = 5 };
+
+    public static string? DriverVersion(string instanceId) => Read(instanceId, DriverVersionKey);
+    public static string? DriverInf(string instanceId) => Read(instanceId, DriverInfPathKey);
 
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
     private static extern int CM_Locate_DevNodeW(out uint devInst, string deviceId, uint flags);
@@ -24,12 +31,14 @@ internal static class DeviceProperties
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
     private static extern int CM_Get_DevNode_PropertyW(uint devInst, ref DevPropKey key, out uint type, byte[]? buffer, ref uint size, uint flags);
 
-    public static string? MatchingId(string instanceId)
+    public static string? MatchingId(string instanceId) => Read(instanceId, MatchingDeviceId);
+
+    private static string? Read(string instanceId, DevPropKey wanted)
     {
         try
         {
             if (CM_Locate_DevNodeW(out var inst, instanceId, 0) != CrSuccess) return null;
-            var key = MatchingDeviceId;
+            var key = wanted;
             uint size = 0;
             CM_Get_DevNode_PropertyW(inst, ref key, out _, null, ref size, 0);
             if (size == 0 || size > 4096) return null;

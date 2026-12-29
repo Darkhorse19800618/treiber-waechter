@@ -66,6 +66,7 @@ internal static class DryRun
             Console.WriteLine($"PC: {model.Manufacturer} {model.Model} ({model.ProductName}, SKU {model.Sku})");
             Console.WriteLine();
             Console.WriteLine($"Gerätekennungen gespeichert: {idFile}");
+            WriteDiagnosis(devices, version);
 
             Console.WriteLine();
             Console.WriteLine("Suche bei Windows Update, das kann einige Minuten dauern …");
@@ -99,6 +100,65 @@ internal static class DryRun
             Console.WriteLine();
             Console.WriteLine("Zum Schließen Enter drücken.");
             Console.ReadLine();
+        }
+    }
+
+    /// <summary>
+    /// Für Geräte, bei denen Windows einen neuen Treiber nicht übernommen hat (Ausschluss mit diesem Grund):
+    /// Treiberliste von pnputil und den letzten Installationsabschnitt aus setupapi.dev.log auf den Desktop schreiben.
+    /// </summary>
+    private static void WriteDiagnosis(IReadOnlyList<DeviceInfo> devices, string version)
+    {
+        try
+        {
+            var settings = new JsonFileStore<Settings>(AppPaths.Settings, () => new Settings()).Load();
+            var ids = settings.Exclusions.Where(e => e.OfferKey is not null).Select(e => e.InstanceId).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (ids.Count == 0) return;
+            var lines = new List<string> { $"# Treiber-Wächter {version}, Diagnose vom {DateTime.Now:dd.MM.yyyy HH:mm}", "" };
+            string[] log = [];
+            var logPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "INF", "setupapi.dev.log");
+            try { log = File.ReadAllLines(logPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            foreach (var id in ids)
+            {
+                var device = devices.FirstOrDefault(d => string.Equals(d.InstanceId, id, StringComparison.OrdinalIgnoreCase));
+                lines.Add($"===== {device?.Name ?? id}");
+                lines.Add($"Gerät: {id}");
+                if (device is not null)
+                {
+                    lines.Add($"Hardware-IDs: {string.Join(" | ", device.HardwareIds)}");
+                    lines.Add($"Installiert: {device.Driver?.Version} vom {device.Driver?.Date:dd.MM.yyyy}, {device.Driver?.InfName}, zugeordnet über {device.Driver?.MatchedHardwareId}");
+                }
+                foreach (var e in settings.Exclusions.Where(e => string.Equals(e.InstanceId, id, StringComparison.OrdinalIgnoreCase) && e.OfferKey is not null))
+                    lines.Add($"Ausgeschlossen: {e.OfferKey} {e.Version} ({e.Reason})");
+                lines.Add("");
+                lines.Add("--- pnputil /enum-devices /drivers");
+                var psi = new System.Diagnostics.ProcessStartInfo("pnputil.exe", $"/enum-devices /instanceid \"{id}\" /drivers")
+                    { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    lines.Add(p?.StandardOutput.ReadToEnd().Trim() ?? "");
+                    p?.WaitForExit(60_000);
+                }
+                lines.Add("");
+                lines.Add("--- letzte Installation laut setupapi.dev.log");
+                // Der letzte Abschnitt (>>> … <<<), in dem das Gerät vorkommt.
+                var hit = Array.FindLastIndex(log, l => l.Contains(id, StringComparison.OrdinalIgnoreCase));
+                var start = hit < 0 ? -1 : Array.FindLastIndex(log, hit, l => l.StartsWith(">>>", StringComparison.Ordinal));
+                if (start < 0) lines.Add("(kein Eintrag)");
+                else
+                {
+                    var end = Array.FindIndex(log, start + 1, l => l.StartsWith("<<<", StringComparison.Ordinal));
+                    lines.AddRange(log.Skip(start).Take((end < 0 ? log.Length : end + 1) - start).Take(400));
+                }
+                lines.Add("");
+            }
+            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Treiber-Waechter-Diagnose.txt");
+            File.WriteAllLines(file, lines);
+            Console.WriteLine($"Diagnose gespeichert: {file}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            Console.WriteLine($"Diagnose nicht möglich: {ex.Message}");
         }
     }
 }

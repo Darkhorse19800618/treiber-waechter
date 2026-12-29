@@ -34,10 +34,11 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                     if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(inf)) continue;
                     drivers[id] = new InstalledDriver
                     {
-                        Version = mo["DriverVersion"] as string,
+                        // WMI hinkt nach einer Installation manchmal hinterher; cfgmgr32 zeigt den Stand sofort.
+                        Version = DeviceProperties.DriverVersion(id) ?? mo["DriverVersion"] as string,
                         Date = ParseCimDate(mo["DriverDate"] as string),
                         Provider = mo["DriverProviderName"] as string,
-                        InfName = inf,
+                        InfName = DeviceProperties.DriverInf(id) ?? inf,
                         IsSigned = mo["IsSigned"] as bool? ?? false,
                         // WMI meldet hier nicht immer die zugeordnete ID; cfgmgr32 ist maßgeblich.
                         MatchedHardwareId = DeviceProperties.MatchingId(id) ?? mo["HardWareID"] as string,
