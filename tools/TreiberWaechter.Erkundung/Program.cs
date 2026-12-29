@@ -23,7 +23,9 @@ foreach (var url in LenovoCatalog.CatalogUrls("80VV", 19045))
     Console.WriteLine($"  {its.Count} Pakete");
     foreach (var item in its)
     {
-        var bytes = await http.GetByteArrayAsync(item.Location);
+        using var r = await http.GetAsync(item.Location);
+        if (!r.IsSuccessStatusCode) { Console.WriteLine($"  ({(int)r.StatusCode}) {item.Location}"); continue; }
+        var bytes = await r.Content.ReadAsByteArrayAsync();
         var p = LenovoCatalog.ParseDescriptor(System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), item.Location);
         Console.WriteLine(p is null ? $"  (kein Treiber) {item.Location}" : $"  {p.Id} {p.Title} | {p.DriverVersion} | {p.ReleaseDate:yyyy-MM-dd} | {string.Join(" ", p.HardwareIds.Take(3))} | entpackbar={p.ExtractArguments is not null}");
     }
