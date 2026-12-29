@@ -14,7 +14,7 @@ jobs:
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
-          [xml]$c = (Invoke-WebRequest 'https://download.lenovo.com/catalog/81C3_Win10.xml' -UseBasicParsing).Content
+          [xml]$c = (Invoke-WebRequest 'https://download.lenovo.com/catalog/81C3_Win10.xml' -UseBasicParsing).Content.TrimStart([char]0xFEFF)
           foreach ($p in $c.packages.package) {
             try {
               $t = (Invoke-WebRequest $p.location -UseBasicParsing).Content
