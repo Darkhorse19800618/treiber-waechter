@@ -1,7 +1,7 @@
 name: Erkundung Herstellerquellen
 on:
   push:
-    paths: ['.github/workflows/erkundung.yml']
+    paths: ['.github/workflows/erkundung.yml', 'tools/TreiberWaechter.Erkundung/**', 'src/TreiberWaechter.Core/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,36 +10,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - name: HP Referenz
-        shell: pwsh
-        run: |
-          $ProgressPreference = 'SilentlyContinue'
-          $d = "$env:RUNNER_TEMP\hp"; New-Item -ItemType Directory $d -Force | Out-Null
-          Invoke-WebRequest 'https://hpia.hpcloud.hp.com/ref/8549/8549_64_10.0.22h2.cab' -OutFile "$d\r.cab" -UseBasicParsing
-          $s = Get-AuthenticodeSignature "$d\r.cab"; Write-Host "Cab-Signatur $($s.Status) $($s.SignerCertificate.Subject)"
-          $o = "$env:RUNNER_TEMP\hpx"; New-Item -ItemType Directory $o -Force | Out-Null
-          & "$env:SystemRoot\System32\expand.exe" "$d\r.cab" "-F:*" "$o" | Out-Null
-          $f = Get-ChildItem $o | Select-Object -First 1; Write-Host "$($f.Name) $($f.Length)"
-          $txt = [IO.File]::ReadAllText($f.FullName)
-          Write-Host $txt.Substring(0, 1500)
-          foreach ($tag in '<UpdateInfo ','<Devices>','<Device>','<SystemDevices','<Category>','<Url>','<SHA256>','<CVAFileUrl>') { Write-Host ("$tag : " + ([regex]::Matches($txt, [regex]::Escape($tag))).Count) }
-          Write-Host ('DeviceIds: ' + (([regex]::Matches($txt, '<DeviceId>([^<]+)</DeviceId>') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Skip 20 -First 25) -join ' ; '))
-          Write-Host ('Praefixe: ' + (([regex]::Matches($txt, '<DeviceId>([A-Z0-9]+)\\') | ForEach-Object { $_.Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' '))
-          Write-Host ('Mehrere IdRef je Device: ' + ([regex]::Matches($txt, '(?s)<Device>((?!</Device>).)*?<UpdateInfo IdRef="[^"]+" />\s*<UpdateInfo')).Count)
-          $i = $txt.IndexOf('<Category>Driver'); $j = $txt.LastIndexOf('<UpdateInfo', $i); $k = $txt.IndexOf('<DetailFileInformation', $j); Write-Host $txt.Substring($j, $k - $j)
-          Write-Host ('Kategorien: ' + (([regex]::Matches($txt, '<Category>([^<]+)</Category>') | ForEach-Object { $_.Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' | '))
-          $sp = [regex]::Match($txt.Substring($j), '<Url>([^<]+)</Url>').Groups[1].Value; Write-Host "SoftPaq $sp"
-          $u = 'https://' + ($sp -replace '^.*?://','')
-          Invoke-WebRequest $u -OutFile "$d\sp.exe" -UseBasicParsing
-          $s = Get-AuthenticodeSignature "$d\sp.exe"; Write-Host "SP-Signatur $($s.Status) $($s.SignerCertificate.Subject)"
-          Write-Host ('SHA256 ' + (Get-FileHash "$d\sp.exe" -Algorithm SHA256).Hash)
-          $p = Start-Process "$d\sp.exe" -ArgumentList "/s /e /f `"$env:RUNNER_TEMP\spx`"" -Wait -PassThru; Write-Host "SP-Entpacken Code $($p.ExitCode)"
-          Get-ChildItem "$env:RUNNER_TEMP\spx" -Recurse -Filter *.inf | ForEach-Object { Write-Host $_.FullName }
-          $plat = "$env:RUNNER_TEMP\pl"; New-Item -ItemType Directory $plat -Force | Out-Null
-          Invoke-WebRequest 'https://hpia.hpcloud.hp.com/ref/platformList.cab' -OutFile "$d\p.cab" -UseBasicParsing
-          & "$env:SystemRoot\System32\expand.exe" "$d\p.cab" "-F:*" "$plat" | Out-Null
-          $pt = [IO.File]::ReadAllText((Get-ChildItem $plat | Select-Object -First 1).FullName)
-          $m = [regex]::Matches($pt, '(?s)<SystemID>8549</SystemID>'); Write-Host "8549 in Plattformliste: $($m.Count)"
-          $i = $pt.IndexOf('<SystemID>8549</SystemID>'); $j = $pt.LastIndexOf('<Platform ', $i); Write-Host $pt.Substring($j, [Math]::Min(6000, $i - $j + 40))
-          $i = $pt.IndexOf('<IsWindows11>true'); $j = $pt.LastIndexOf('<OS ', $i); Write-Host $pt.Substring($j, 700)
-          foreach ($u in '8549/8549_64_11.0.23h2.cab','8549/8549_64_11.0.24h2.cab','8549/8549_64_10.0.2009.cab') { try { $r = Invoke-WebRequest "https://hpia.hpcloud.hp.com/ref/$u" -UseBasicParsing -Method Head; Write-Host "$u $($r.StatusCode)" } catch { Write-Host "$u $($_.Exception.Message)" } }
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Katalog-Leser gegen echte Dateien
+        run: dotnet run --project tools/TreiberWaechter.Erkundung -c Release

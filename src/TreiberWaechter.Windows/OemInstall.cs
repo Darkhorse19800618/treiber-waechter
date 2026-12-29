@@ -1,0 +1,80 @@
+using TreiberWaechter.Core;
+
+namespace TreiberWaechter.Windows;
+
+/// <summary>Gemeinsame Schritte für Pakete der PC-Hersteller (Lenovo, Dell, HP): Signatur prüfen und nur die INF installieren.</summary>
+internal static class OemInstall
+{
+    private const int ErrorSuccessRebootRequired = 3010;
+    private const int ErrorNoMoreItems = 259;
+
+    /// <summary>Signaturprüfung mit Windows (Get-AuthenticodeSignature). Liefert den Antragsteller des Zertifikats oder null.</summary>
+    public static string? AuthenticodeSigner(string file)
+    {
+        var ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
+        var script = $"$s = Get-AuthenticodeSignature -LiteralPath '{file.Replace("'", "''")}'; if ($s.Status -eq 'Valid') {{ $s.SignerCertificate.Subject }}";
+        var (code, output) = DriverBackup.Run(ps, $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{script.Replace("\"", "\\\"")}\"", TimeSpan.FromMinutes(2));
+        var subject = output.Trim();
+        return code == 0 && subject.Length > 0 ? subject : null;
+    }
+
+    /// <summary>Prüft, ob die Datei gültig von der genannten Firma signiert ist (O= im Zertifikat). null = in Ordnung, sonst der Grund.</summary>
+    public static string? CheckSigner(string file, params string[] organizations)
+    {
+        if (AuthenticodeSigner(file) is not { } signer)
+            return "Das Paket hat keine gültige Signatur. Es wurde nicht geöffnet.";
+        var org = signer.Split(',').Select(p => p.Trim()).FirstOrDefault(p => p.StartsWith("O=", StringComparison.OrdinalIgnoreCase))?[2..].Trim('"', ' ');
+        return org is not null && organizations.Any(o => org.Equals(o, StringComparison.OrdinalIgnoreCase))
+            ? null
+            : $"Das Paket ist nicht vom Hersteller signiert ({signer}). Es wurde nicht geöffnet.";
+    }
+
+    /// <summary>Installiert per pnputil alle entpackten INF-Dateien, in denen die Hardware-ID des Geräts steht.</summary>
+    public static InstallOutcome InstallInfs(string extractDir, string hardwareId, string vendor, Action<string>? log)
+    {
+        var infs = Directory.EnumerateFiles(extractDir, "*.inf", SearchOption.AllDirectories)
+            .Where(f => InfMentions(f, hardwareId)).ToList();
+        if (infs.Count == 0) return new(InstallResult.Fehlgeschlagen, $"Im {vendor}-Paket steht keine INF-Datei für dieses Gerät.");
+
+        var reboot = false;
+        var installed = false;
+        var last = 0;
+        foreach (var inf in infs)
+        {
+            // pnputil installiert nur gültig signierte Treiber und nur auf passende Geräte.
+            var (exit, output) = DriverBackup.Run("pnputil.exe", $"/add-driver \"{inf}\" /install", TimeSpan.FromMinutes(15));
+            log?.Invoke($"pnputil Code {exit} für {Path.GetFileName(inf)}: {output.Trim()}");
+            last = exit;
+            if (exit == 0) installed = true;
+            if (exit == ErrorSuccessRebootRequired) { installed = true; reboot = true; }
+        }
+        if (reboot) return new(InstallResult.NeustartNoetig, "Neustart nötig.");
+        if (installed) return new(InstallResult.Installiert, "Installiert.");
+        return last == ErrorNoMoreItems
+            ? new(InstallResult.Fehlgeschlagen, "Windows hat den Treiber für kein Gerät übernommen.")
+            : new(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {last}.");
+    }
+
+    private static bool InfMentions(string inf, string hardwareId)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(inf);
+            var text = bytes.Length > 1 && bytes[0] == 0xFF && bytes[1] == 0xFE
+                ? System.Text.Encoding.Unicode.GetString(bytes) : System.Text.Encoding.Latin1.GetString(bytes);
+            return text.Contains(hardwareId, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (IOException) { return false; }
+    }
+
+    public static void TryDelete(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    public static bool EnoughSpace(string root, long bytes)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!).AvailableFreeSpace > bytes; }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { return true; }
+    }
+}

@@ -64,6 +64,7 @@ internal static class DryRun
                 [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, Path.Combine(temp, "Hersteller"), Console.WriteLine),
                  new LenovoModelSource(Path.Combine(temp, "Lenovo"), Console.WriteLine),
                  new DellModelSource(Path.Combine(temp, "Dell"), Console.WriteLine),
+                 new HpModelSource(Path.Combine(temp, "HP"), Console.WriteLine),
                  new WindowsUpdateDriverSource(Console.WriteLine)],
                 new DriverBackup(Path.Combine(temp, "Sicherungen")),
                 new WindowsSystemConditions(),
