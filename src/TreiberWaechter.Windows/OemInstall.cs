@@ -75,8 +75,10 @@ internal static class OemInstall
         }
         if (reboot) return new(InstallResult.NeustartNoetig, "Neustart nötig.");
         if (installed) return new(InstallResult.Installiert, "Installiert.");
+        // 259: Treiber liegt jetzt im Treiberspeicher, aber Windows stuft den installierten als besser ein
+        // (genauere Kennung oder neueres Datum). Ein neuer Versuch ändert daran nichts.
         return last == ErrorNoMoreItems
-            ? new(InstallResult.Fehlgeschlagen, "Windows hat den Treiber für kein Gerät übernommen.")
+            ? new(InstallResult.Fehlgeschlagen, "Windows behält den installierten Treiber, weil er nach Windows-Rangfolge besser passt (genauere Kennung oder neueres Datum).", NotApplicable: true)
             : new(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {last}.");
     }
 

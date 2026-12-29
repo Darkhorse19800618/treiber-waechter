@@ -685,7 +685,7 @@ public sealed class UpdateEngine
         var reason = state.FailedReasons.GetValueOrDefault(FailKey(device, offer)) ?? "";
         var attempts = state.FailedAttempts.GetValueOrDefault(FailKey(device, offer));
         return attempts > MaxAttemptsPerOffer
-            ? $"Version {offer.DriverVersion} passt nicht zu diesem Gerät: {reason} Es wird nicht erneut versucht."
+            ? $"Version {offer.DriverVersion} wird nicht installiert: {reason} Es wird nicht erneut versucht."
             : $"Version {offer.DriverVersion} nach {attempts} Fehlversuchen nicht mehr versucht: {reason}";
     }
 

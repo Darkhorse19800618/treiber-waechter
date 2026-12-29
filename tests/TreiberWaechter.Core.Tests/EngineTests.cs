@@ -270,7 +270,7 @@ public sealed class EngineTests : IDisposable
         Assert.Single(_source.Installed);
         var dto = _engine.Status.Devices.Single(d => d.InstanceId == "PCI\\GPU");
         Assert.Null(dto.OfferKey);
-        Assert.Contains("passt nicht", dto.Note);
+        Assert.Contains("nicht erneut versucht", dto.Note);
     }
 
     [Fact]

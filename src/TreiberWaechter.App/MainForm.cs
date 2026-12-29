@@ -108,6 +108,17 @@ internal sealed class MainForm : Form
             await Run(ServiceClient.SendAsync(command, new ExcludeRequest(d.InstanceId, null)));
         };
         _export.Click += (_, _) => ExportHistory();
+        // Doppelklick zeigt die ganze Meldung, auch wenn die Spalte zu schmal ist.
+        _history.DoubleClick += (_, _) =>
+        {
+            if (_history.SelectedItems.Count == 1 && _history.SelectedItems[0].Tag is HistoryEntry e)
+                MessageBox.Show(this, $"{e.DeviceName}\n{e.OldVersion} → {e.NewVersion}\n\n{e.Message}", $"{Texts.Kind(e.Kind)}, {Texts.DateTimeText(e.Time)}", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+        _devices.DoubleClick += (_, _) =>
+        {
+            if (Selected() is { Note.Length: > 0 } d)
+                MessageBox.Show(this, $"{d.Name}\nInstalliert: {d.Version}{(d.OfferVersion is null ? "" : $"\nVerfügbar: {d.OfferVersion}")}\n\n{d.Note}", Texts.State(d.State), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
         _backups.SelectedIndexChanged += (_, _) => _rollback.Enabled = _backups.SelectedItems.Count == 1;
         _rollback.Click += async (_, _) =>
         {
@@ -297,6 +308,8 @@ internal sealed class MainForm : Form
                 Texts.DateTimeText(e.Time), Texts.Kind(e.Kind), e.DeviceName, e.OldVersion ?? "", e.NewVersion ?? "", e.Message,
             ])
             {
+                Tag = e,
+                ToolTipText = e.Message,
                 ForeColor = e.Kind switch
                 {
                     HistoryKind.Fehlgeschlagen => Color.FromArgb(180, 30, 30),
