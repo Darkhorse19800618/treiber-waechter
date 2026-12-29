@@ -17,6 +17,14 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Katalog-Leser gegen echte Dateien
         run: dotnet run --project tools/TreiberWaechter.Erkundung -c Release
+      - name: Realtek DriverVer
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $d = "$env:RUNNER_TEMP\rt"; New-Item -ItemType Directory $d -Force | Out-Null
+          Invoke-WebRequest 'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2026/12/c58ef5cc-bd41-4c9d-a936-7d5621751962_e3217ccc19ca6f3562a0af898c7f5796ddcba832.cab' -OutFile "$d\r.cab" -UseBasicParsing
+          & "$env:SystemRoot\System32\expand.exe" "$d\r.cab" "-F:HDXMSI.inf" "$d" | Out-Null
+          Get-ChildItem $d -Recurse -Filter *.inf | ForEach-Object { Write-Host $_.FullName; Select-String -Path $_.FullName -Pattern 'DriverVer' | ForEach-Object { Write-Host $_.Line } }
       - name: Microsoft-Katalog Peripherie
         shell: pwsh
         run: |
