@@ -13,8 +13,6 @@ namespace TreiberWaechter.Windows;
 public sealed class LenovoModelSource : IDriverSource, IDisposable
 {
     public const string SourceId = "lenovo";
-    private const int ErrorSuccessRebootRequired = 3010;
-    private const int ErrorNoMoreItems = 259;
 
     private readonly string _workRoot;
     private readonly Action<string>? _log;
@@ -140,10 +138,7 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
         try
         {
             exe = await DownloadAsync(package, ct);
-            if (AuthenticodeSigner(exe) is not { } signer)
-                return new(InstallResult.Fehlgeschlagen, "Das Lenovo-Paket hat keine gültige Signatur. Es wurde nicht geöffnet.");
-            if (!signer.Contains("O=Lenovo", StringComparison.OrdinalIgnoreCase) && !signer.Contains("CN=Lenovo", StringComparison.OrdinalIgnoreCase))
-                return new(InstallResult.Fehlgeschlagen, $"Das Paket ist nicht von Lenovo signiert ({signer}). Es wurde nicht geöffnet.");
+            if (OemInstall.CheckSigner(exe, "Lenovo") is { } bad) return new(InstallResult.Fehlgeschlagen, bad);
 
             TryDelete(extractDir);
             Directory.CreateDirectory(extractDir);
@@ -151,26 +146,7 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
             var (code, text) = DriverBackup.Run(exe, string.Format(package.ExtractArguments, extractDir), TimeSpan.FromMinutes(15));
             if (code != 0) return new(InstallResult.Fehlgeschlagen, $"Entpacken des Lenovo-Pakets fehlgeschlagen (Code {code}). {text.Trim()}");
 
-            var infs = Directory.EnumerateFiles(extractDir, "*.inf", SearchOption.AllDirectories)
-                .Where(f => InfMentions(f, offer.HardwareId)).ToList();
-            if (infs.Count == 0) return new(InstallResult.Fehlgeschlagen, "Im Lenovo-Paket steht keine INF-Datei für dieses Gerät.");
-
-            var reboot = false;
-            var installed = false;
-            var last = 0;
-            foreach (var inf in infs)
-            {
-                var (exit, output) = DriverBackup.Run("pnputil.exe", $"/add-driver \"{inf}\" /install", TimeSpan.FromMinutes(15));
-                _log?.Invoke($"pnputil Code {exit} für {Path.GetFileName(inf)}: {output.Trim()}");
-                last = exit;
-                if (exit == 0) installed = true;
-                if (exit == ErrorSuccessRebootRequired) { installed = true; reboot = true; }
-            }
-            if (reboot) return new(InstallResult.NeustartNoetig, "Neustart nötig.");
-            if (installed) return new(InstallResult.Installiert, "Installiert.");
-            return last == ErrorNoMoreItems
-                ? new(InstallResult.Fehlgeschlagen, "Windows hat den Treiber für kein Gerät übernommen.")
-                : new(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {last}.");
+            return OemInstall.InstallInfs(extractDir, offer.HardwareId, "Lenovo", _log);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -206,28 +182,6 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
             throw new InvalidDataException("Die Prüfsumme des Lenovo-Pakets stimmt nicht. Es wurde verworfen.");
         }
         return target;
-    }
-
-    /// <summary>Signaturprüfung mit Windows (Get-AuthenticodeSignature). Liefert den Antragsteller des Zertifikats oder null.</summary>
-    internal static string? AuthenticodeSigner(string file)
-    {
-        var ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-        var script = $"$s = Get-AuthenticodeSignature -LiteralPath '{file.Replace("'", "''")}'; if ($s.Status -eq 'Valid') {{ $s.SignerCertificate.Subject }}";
-        var (code, output) = DriverBackup.Run(ps, $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{script.Replace("\"", "\\\"")}\"", TimeSpan.FromMinutes(2));
-        var subject = output.Trim();
-        return code == 0 && subject.Length > 0 ? subject : null;
-    }
-
-    private static bool InfMentions(string inf, string hardwareId)
-    {
-        try
-        {
-            var bytes = File.ReadAllBytes(inf);
-            var text = bytes.Length > 1 && bytes[0] == 0xFF && bytes[1] == 0xFE
-                ? System.Text.Encoding.Unicode.GetString(bytes) : System.Text.Encoding.Latin1.GetString(bytes);
-            return text.Contains(hardwareId, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (IOException) { return false; }
     }
 
     private static void TryDelete(string dir)

@@ -23,8 +23,9 @@ jobs:
           $txt = [IO.File]::ReadAllText($f.FullName)
           Write-Host $txt.Substring(0, 1500)
           foreach ($tag in '<UpdateInfo ','<Devices>','<Device>','<SystemDevices','<Category>','<Url>','<SHA256>','<CVAFileUrl>') { Write-Host ("$tag : " + ([regex]::Matches($txt, [regex]::Escape($tag))).Count) }
-          $i = $txt.IndexOf('<SystemDevices'); Write-Host $txt.Substring($i, 2500)
+          $i = $txt.IndexOf('<Devices>'); Write-Host $txt.Substring($i, 3000)
           $i = $txt.IndexOf('<Category>Driver'); $j = $txt.LastIndexOf('<UpdateInfo', $i); $k = $txt.IndexOf('</UpdateInfo>', $j); Write-Host $txt.Substring($j, $k - $j + 13)
+          Write-Host ('Kategorien: ' + (([regex]::Matches($txt, '<Category>([^<]+)</Category>') | ForEach-Object { $_.Groups[1].Value } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' | '))
           $sp = [regex]::Match($txt.Substring($j), '<Url>([^<]+)</Url>').Groups[1].Value; Write-Host "SoftPaq $sp"
           $u = 'https://' + ($sp -replace '^.*?://','')
           Invoke-WebRequest $u -OutFile "$d\sp.exe" -UseBasicParsing
