@@ -1,3 +1,7 @@
+# Treiber-Wächter 0.4.3
+# Windows-Build 26300
+# PC-Hersteller: Micro-Star International Co., Ltd.
+# Modell: MS-7C56 | Produkt: MS-7C56 | Version: 4.0 | SKU: To be filled by O.E.M. | Mainboard: MPG B550 GAMING PLUS (MS-7C56)
 	-	LOGITECH_RAW_PDO
 	-	LOGITECH_RAW_PDO
 	-	LOGITECH_RAW_PDO

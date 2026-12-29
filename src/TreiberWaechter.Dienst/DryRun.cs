@@ -42,10 +42,15 @@ internal static class DryRun
             }
 
             // Gerätekennungen für den Prüfdienst: nur Hardware-IDs von Geräten mit Herstellertreiber oder ohne Treiber,
-            // keine Namen, Seriennummern oder sonstigen Daten.
+            // dazu Zubehör (USB, HID, Bluetooth mit Herstellerkennung VID), auch wenn es mit dem Windows-Treiber läuft.
+            // Keine Namen, Seriennummern oder sonstigen Daten.
+            static bool IsPeripheral(DeviceInfo d) => d.HardwareIds.Any(h =>
+                (h.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase) || h.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase) ||
+                 h.StartsWith(@"BTHENUM\", StringComparison.OrdinalIgnoreCase)) &&
+                (h.Contains("VID_", StringComparison.OrdinalIgnoreCase) || h.Contains("VID&", StringComparison.OrdinalIgnoreCase)));
             var idFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Treiber-Waechter-Geraetekennungen.txt");
             var idLines = devices
-                .Where(d => d.Driver?.Provider is not { } p || !p.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
+                .Where(d => d.Driver?.Provider is not { } p || !p.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) || IsPeripheral(d))
                 .OrderBy(d => d.DeviceClass)
                 .Select(d => $"{d.DeviceClass}\t{d.Driver?.Version ?? "-"}\t{string.Join(" | ", d.HardwareIds.Take(3))}");
             // Erste Zeile: Windows-Build, damit klar ist, für welche Windows-Version Treiber gesucht werden.
