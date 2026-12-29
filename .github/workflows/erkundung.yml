@@ -10,19 +10,21 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - name: Lenovo Verbraucher-Pakete
+      - name: Dell Katalog
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
-          [xml]$c = (Invoke-WebRequest 'https://download.lenovo.com/catalog/81C3_Win10.xml' -UseBasicParsing).Content.TrimStart([char]0xFEFF)
-          foreach ($p in $c.packages.package) {
-            try {
-              $t = (Invoke-WebRequest $p.location -UseBasicParsing).Content
-              [xml]$x = $t.TrimStart([char]0xFEFF)
-              $pk = $x.Package
-              $drv = @($pk.DetectInstall.SelectNodes('.//_Driver'))
-              Write-Host ("{0} | typ {1} | {2} | ids {3} | ver {4} | extract: {5} | file {6}" -f $pk.id, $pk.PackageType.type, $pk.Title.Desc.'#text', ($drv | ForEach-Object { $_.HardwareID.Count } | Measure-Object -Sum).Sum, ($drv | Select-Object -First 1).Version, $pk.ExtractCommand, $pk.Files.Installer.File.Name)
-            } catch { Write-Host "$($p.location): $($_.Exception.Message)" }
-          }
-          $pk = 'https://download.lenovo.com/consumer/mobiles/i3y801af_2_.xml'
-          Write-Host ((Invoke-WebRequest $pk -UseBasicParsing).Content.Substring(0, 2500))
+          $d = "$env:RUNNER_TEMP\dell"; New-Item -ItemType Directory $d -Force | Out-Null
+          Invoke-WebRequest 'https://downloads.dell.com/catalog/CatalogPC.cab' -OutFile "$d\c.cab" -UseBasicParsing
+          $s = Get-AuthenticodeSignature "$d\c.cab"; Write-Host "Cab-Signatur $($s.Status) $($s.SignerCertificate.Subject)"
+          expand.exe "$d\c.cab" -F:* $d | Out-Null
+          Get-ChildItem $d | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+          $f = Get-ChildItem $d -Filter *.xml | Select-Object -First 1
+          $bytes = [IO.File]::ReadAllBytes($f.FullName); Write-Host ("BOM " + $bytes[0] + " " + $bytes[1])
+          $txt = [IO.File]::ReadAllText($f.FullName)
+          Write-Host $txt.Substring(0, 800)
+          $i = $txt.IndexOf('ComponentType value="DRVR"'); $j = $txt.LastIndexOf('<SoftwareComponent', $i)
+          Write-Host $txt.Substring($j, 5000)
+          Write-Host ('Treiber: ' + ([regex]::Matches($txt, 'ComponentType value="DRVR"')).Count)
+          Write-Host ('SHA256-Felder: ' + ([regex]::Matches($txt, 'hashSHA256|HashSHA256|Algorithm="SHA256"')).Count)
+          Write-Host ('Systeme Beispiel: ' + (([regex]::Matches($txt, '<Model systemID="[^"]+"[^>]*>') | Select-Object -First 5 | ForEach-Object Value) -join ' '))
