@@ -62,7 +62,9 @@ public static partial class LenovoCatalog
     /// <summary>Nur reine Treiberpakete (PackageType 2) mit Hardware-IDs und Versionsangabe; Programme und BIOS fallen weg.</summary>
     public static LenovoPackage? ParseDescriptor(string xml, string descriptorUrl)
     {
-        var doc = XDocument.Parse(xml);
+        XDocument doc;
+        try { doc = XDocument.Parse(xml); }
+        catch (System.Xml.XmlException) { return null; } // Lenovo führt im Katalog auch Dateien, die kein gültiges XML sind.
         var root = doc.Root;
         if (root is null || root.Name.LocalName != "Package") return null;
         if ((string?)root.Element("PackageType")?.Attribute("type") != "2") return null;
