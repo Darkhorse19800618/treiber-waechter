@@ -105,3 +105,16 @@ public class NewerButLessSpecificTests
         Assert.Null(UpdatePlanner.NewerButLessSpecific(same, [offer]));
     }
 }
+
+public class SameVersionTests
+{
+    [Fact]
+    public void Gleiche_Version_mit_neuerem_Datum_ist_kein_Update()
+    {
+        var installed = new InstalledDriver { Version = "3.0.5.0", Date = new DateTime(2025, 10, 11) };
+        var offer = new DriverOffer { SourceId = "s", OfferId = "o", Title = "AMD GPIO", HardwareId = "x", DriverVersion = "3.0.5.0000", DriverDate = new DateTime(2026, 1, 5) };
+        Assert.False(DriverVersion.IsNewer(offer, installed));
+        Assert.True(DriverVersion.IsNewer(offer with { DriverVersion = "3.0.6.0" }, installed));
+        Assert.False(DriverVersion.IsNewer(offer with { DriverVersion = "3.0.6.0", DriverDate = new DateTime(2024, 1, 1) }, installed));
+    }
+}

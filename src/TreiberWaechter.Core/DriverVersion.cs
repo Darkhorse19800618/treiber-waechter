@@ -29,8 +29,8 @@ public static partial class DriverVersion
     }
 
     /// <summary>
-    /// Ist das Angebot neuer als der installierte Treiber? Wie Windows selbst wird zuerst
-    /// das Treiberdatum verglichen, bei gleichem Datum die Versionsnummer.
+    /// Ist das Angebot neuer als der installierte Treiber? Maßgeblich ist die höhere Versionsnummer;
+    /// ein älteres Datum oder dieselbe Version zählt nicht als neuer.
     /// Im Zweifel (fehlende Angaben) gilt "nicht neuer", damit nie ungewollt ein Downgrade passiert (N06).
     /// </summary>
     public static bool IsNewer(DriverOffer offer, InstalledDriver? installed)
@@ -40,16 +40,16 @@ public static partial class DriverVersion
         var offerVersion = Parse(offer.DriverVersion);
         var installedVersion = Parse(installed.Version);
 
-        if (offer.DriverDate is { } offerDate && installed.Date is { } installedDate)
+        // Gleiche Versionsnummer = derselbe Treiber, auch wenn das Paket ein neueres Datum trägt (neu verpackt).
+        if (offerVersion is not null && installedVersion is not null)
         {
-            if (offerDate.Date > installedDate.Date)
-                // Neueres Datum, aber eindeutig kleinere Version: das ist ein Downgrade in neuer Verpackung.
-                return offerVersion is null || installedVersion is null || offerVersion >= installedVersion;
-            if (offerDate.Date < installedDate.Date) return false;
-            return offerVersion is not null && installedVersion is not null && offerVersion > installedVersion;
+            if (offerVersion <= installedVersion) return false;
+            // Höhere Version, aber eindeutig älteres Datum: lieber nicht.
+            return offer.DriverDate is not { } od || installed.Date is not { } id || od.Date >= id.Date;
         }
 
-        return offerVersion is not null && installedVersion is not null && offerVersion > installedVersion;
+        // Ohne lesbare Versionen entscheidet nur ein neueres Datum.
+        return offer.DriverDate is { } offerDate && installed.Date is { } installedDate && offerDate.Date > installedDate.Date;
     }
 
     [GeneratedRegex(@"\d+\.\d+(\.\d+){1,2}")]
