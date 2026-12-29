@@ -124,26 +124,78 @@ public sealed partial class DriverBackup(string backupRoot, Action<string>? log 
     {
         try
         {
-            using var restore = new ManagementClass(@"\\.\root\default", "SystemRestore", null);
-            using var input = restore.GetMethodParameters("CreateRestorePoint");
-            input["Description"] = description;
-            input["RestorePointType"] = 10;  // DEVICE_DRIVER_INSTALL
-            input["EventType"] = 100;        // BEGIN_SYSTEM_CHANGE
-            using var output = restore.InvokeMethod("CreateRestorePoint", input, null);
-            var code = Convert.ToUInt32(output?["ReturnValue"] ?? 1u);
+            // Ein Punkt aus den letzten 24 Stunden genügt (z. B. vom letzten Treiber oder von Windows Update).
+            var before = NewestRestorePoint();
+            if (before is { } recent && recent > DateTime.Now.AddHours(-24))
+                return (true, $"Wiederherstellungspunkt vom {recent:dd.MM.yyyy HH:mm}.");
 
-            // Windows legt höchstens alle 24 Stunden einen Punkt an. Ein Punkt aus den letzten 24 Stunden genügt.
-            if (NewestRestorePoint() is { } newest && newest > DateTime.Now.AddHours(-24))
-                return (true, $"Wiederherstellungspunkt vom {newest:dd.MM.yyyy HH:mm}.");
+            // Windows legt sonst höchstens alle 24 Stunden einen Punkt an und meldet trotzdem Erfolg.
+            // Die Sperre wird nur für diesen einen Aufruf aufgehoben und danach wiederhergestellt.
+            uint code;
+            using (FrequencyOverride())
+            {
+                using var restore = new ManagementClass(@"\\.\root\default", "SystemRestore", null);
+                using var input = restore.GetMethodParameters("CreateRestorePoint");
+                input["Description"] = description;
+                input["RestorePointType"] = 10;  // DEVICE_DRIVER_INSTALL
+                input["EventType"] = 100;        // BEGIN_SYSTEM_CHANGE
+                using var output = restore.InvokeMethod("CreateRestorePoint", input, null);
+                code = Convert.ToUInt32(output?["ReturnValue"] ?? 1u);
+            }
+
+            // Der neue Punkt ist manchmal erst nach einigen Sekunden sichtbar.
+            for (var i = 0; i < 12; i++)
+            {
+                if (NewestRestorePoint() is { } newest && newest > DateTime.Now.AddHours(-24))
+                    return (true, $"Wiederherstellungspunkt vom {newest:dd.MM.yyyy HH:mm}.");
+                ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(5));
+                ct.ThrowIfCancellationRequested();
+            }
+            var last = before is { } b ? $" Der letzte vorhandene Punkt ist vom {b:dd.MM.yyyy HH:mm}." : " Es gibt bisher keinen Wiederherstellungspunkt.";
             return (false, code == 0
-                ? "Windows hat keinen Wiederherstellungspunkt angelegt. Ist der Computerschutz für Laufwerk C: eingeschaltet?"
-                : $"Der Computerschutz ist vermutlich ausgeschaltet (Code {code}).");
+                ? "Windows hat den Auftrag angenommen, aber keinen Wiederherstellungspunkt angelegt." + last +
+                  " Bitte prüfen, ob auf Laufwerk C: genug Speicher für den Computerschutz eingestellt ist (Systemsteuerung, Computerschutz, Konfigurieren)."
+                : $"Windows hat den Wiederherstellungspunkt abgelehnt (Code {code}).{last} Ist der Computerschutz für Laufwerk C: eingeschaltet?");
         }
         catch (ManagementException ex)
         {
             return (false, $"Systemwiederherstellung nicht verfügbar: {ex.Message}");
         }
     }, ct);
+
+    /// <summary>Setzt SystemRestorePointCreationFrequency kurz auf 0 und stellt den alten Zustand danach wieder her.</summary>
+    private static IDisposable FrequencyOverride()
+    {
+        const string keyPath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore";
+        const string name = "SystemRestorePointCreationFrequency";
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(keyPath, writable: true);
+            if (key is null) return new Restore(null);
+            var old = key.GetValue(name);
+            key.SetValue(name, 0, Microsoft.Win32.RegistryValueKind.DWord);
+            return new Restore(() =>
+            {
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(keyPath, writable: true);
+                if (k is null) return;
+                if (old is null) k.DeleteValue(name, throwOnMissingValue: false);
+                else k.SetValue(name, old, Microsoft.Win32.RegistryValueKind.DWord);
+            });
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return new Restore(null);
+        }
+    }
+
+    private sealed class Restore(Action? undo) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { undo?.Invoke(); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { }
+        }
+    }
 
     private static DateTime? NewestRestorePoint()
     {
