@@ -1,4 +1,4 @@
-# erkundung Lenovo-Chipsatz 3
+# erkundung Lenovo-Chipsatz 4
 name: Erkundung Herstellerquellen
 # Von Hand starten (oder bei Änderung dieser Datei): Erkundungen für neue Herstellerquellen.
 on:
@@ -33,14 +33,18 @@ jobs:
           $x = "$d\x"
           $o = Start-Process "$d\$name" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -PassThru
           if (-not $o.WaitForExit(180000)) { Write-Host "AUSSEN: Zeitüberschreitung"; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-4) } | ForEach-Object { Write-Host "PROZESS: $($_.Name) $($_.Path)" } } else { Write-Host "AUSSEN: Code $($o.ExitCode)" }
-          Write-Host "Existiert: $(Test-Path $x)"
-          Get-ChildItem $x -Recurse -File | Select-Object -First 60 | ForEach-Object { Write-Host "DATEI: $($_.FullName.Substring($x.Length)) $($_.Length)" }
-          $setup = Get-ChildItem $x -Recurse -Filter *.exe | Select-Object -First 1
-          if ($setup) { Write-Host "INNEN-EXE: $($setup.Name) $((Get-AuthenticodeSignature $setup.FullName).SignerCertificate.Subject)"; $y = "$d\y"; $p = Start-Process $setup.FullName -ArgumentList "-extract `"$y`"" -PassThru; if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "INNEN: Zeitüberschreitung" }; Get-ChildItem $y -Recurse -Filter *.inf -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { Write-Host "INNEN: $($_.FullName.Substring($y.Length))" }; if (Test-Path $y) { $x = $y } }
-          if ($setup) { $y = "$d\y"; Start-Process $setup.FullName -ArgumentList "-extract `"$y`"" -Wait -ErrorAction SilentlyContinue; Start-Sleep 5; Get-ChildItem $y -Recurse -Filter *.inf -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { Write-Host "INNEN: $($_.FullName.Substring($y.Length))" }; $x = $y }
+          $setup = Get-Item "$x\SetupChipset.exe"
+          Write-Host "INNEN-EXE: $((Get-AuthenticodeSignature $setup.FullName).Status) $((Get-FileHash $setup.FullName).Hash) / dpinst $((Get-FileHash "$x\dpinst.exe").Hash)"
+          $y = "$d\y"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process $setup.FullName -ArgumentList "-s -extract `"$y`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { Write-Host "INNEN: Zeitüberschreitung"; & taskkill /T /F /PID $p.Id | Out-Null } else { Write-Host "INNEN: Code $($p.ExitCode) nach $($sw.ElapsedMilliseconds) ms" }
+          $infs = Get-ChildItem $y -Recurse -Filter *.inf -ErrorAction SilentlyContinue
+          Write-Host "INNEN: $($infs.Count) INF-Dateien"
           foreach ($id in 'DEV_5904','DEV_9D10','DEV_9D14','DEV_9D15','DEV_9D21','DEV_9D23','DEV_9D31','DEV_9D58') {
-            $hits = Get-ChildItem $x -Recurse -Filter *.inf | Select-String -Pattern $id -SimpleMatch | Select-Object -First 3
-            foreach ($h in $hits) { Write-Host "$id -> $($h.Filename): $($h.Line.Trim())" }
+            $hits = $infs | Select-String -Pattern "VEN_8086&$id" -SimpleMatch | Select-Object -First 2
+            foreach ($h in $hits) { $ver = (Select-String -Path $h.Path -Pattern '^DriverVer' | Select-Object -First 1).Line; Write-Host "$id -> $($h.Path.Substring($y.Length)): $($h.Line.Trim()) | $ver" }
             if (-not $hits) { Write-Host "$id -> nichts" }
           }
-          Get-ChildItem $x -Recurse -Filter *.inf | Select-Object -First 1 | ForEach-Object { Select-String -Path $_.FullName -Pattern 'DriverVer' | ForEach-Object { Write-Host $_.Line } }
+          $cat = Get-ChildItem $y -Recurse -Filter *.cat | Select-Object -First 1
+          if ($cat) { Write-Host "CAT: $($cat.Name) $((Get-AuthenticodeSignature $cat.FullName).SignerCertificate.Subject)" }
