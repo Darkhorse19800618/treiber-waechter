@@ -38,7 +38,9 @@ internal static class DeviceProperties
             var buffer = new byte[8];
             if (CM_Get_DevNode_PropertyW(inst, ref key, out var type, buffer, ref size, 0) != CrSuccess || type != DevpropTypeFiletime || size != 8) return null;
             // Das Datum ist als Mitternacht UTC gespeichert; nur der Tag zählt.
-            return DateTime.FromFileTimeUtc(BitConverter.ToInt64(buffer, 0)).Date;
+            // Manche Treiber haben gar kein Datum gespeichert (0 = 01.01.1601, oder 01.01.1970); dann lieber kein Datum.
+            var date = DateTime.FromFileTimeUtc(BitConverter.ToInt64(buffer, 0)).Date;
+            return date.Year < 1990 ? null : date;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or ArgumentOutOfRangeException) { return null; }
     }

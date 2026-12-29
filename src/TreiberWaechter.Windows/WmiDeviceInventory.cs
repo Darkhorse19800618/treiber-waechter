@@ -87,7 +87,8 @@ public sealed class WmiDeviceInventory : IDeviceInventory
         if (string.IsNullOrEmpty(value)) return null;
         try
         {
-            return ManagementDateTimeConverter.ToDateTime(value).Date;
+            var date = ManagementDateTimeConverter.ToDateTime(value).Date;
+            return date.Year < 1990 ? null : date;
         }
         catch (ArgumentOutOfRangeException)
         {

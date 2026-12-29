@@ -122,6 +122,13 @@ public sealed class PipeServer(
                 trigger.Fire();
                 return PipeResponse.Success(message: "Freigegeben. Die Installation startet gleich.");
 
+            case Commands.ApproveAll:
+                var keys = Read<List<string>>(request)?.Where(k => !string.IsNullOrWhiteSpace(k)).Distinct().ToList() ?? [];
+                if (keys.Count == 0) return PipeResponse.Failure("Keine Updates angegeben.");
+                foreach (var k in keys) engine.Approve(k);
+                trigger.Fire();
+                return PipeResponse.Success(message: $"{keys.Count} Updates freigegeben. Die Installation startet gleich.");
+
             case Commands.Backups:
                 return PipeResponse.Success(engine.State.Backups.OrderByDescending(b => b.CreatedAt).ToList());
 

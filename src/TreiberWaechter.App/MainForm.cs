@@ -11,7 +11,7 @@ internal sealed class MainForm : Form
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill };
     // Fortschrittsbalken: läuft, solange der Dienst sucht oder installiert. Beim Installieren zeigt er den Anteil.
     private readonly ProgressBar _progress = new() { Dock = DockStyle.Top, Height = 14, Visible = false, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
-    private readonly Label _activity = new() { Dock = DockStyle.Top, Height = 22, Visible = false, Padding = new Padding(10, 3, 8, 0) };
+    private readonly Label _activity = new() { Dock = DockStyle.Top, AutoSize = true, Visible = false, Padding = new Padding(10, 3, 8, 3) };
     // Rückmeldung nach jedem Lauf: abgeschlossen, installiert, fehlgeschlagen – bleibt stehen, bis man sie schließt.
     private readonly Panel _result = new() { Dock = DockStyle.Top, Visible = false, Padding = new Padding(10, 6, 8, 6) };
     private readonly Label _resultText = new() { Dock = DockStyle.Fill, AutoSize = false };
@@ -22,6 +22,7 @@ internal sealed class MainForm : Form
     private readonly ListView _devices = NewList(("Gerät", 280), ("Art", 140), ("Installiert", 110), ("Datum", 85), ("Status", 140), ("Verfügbar", 110), ("Hinweis", 300));
     private readonly CheckBox _onlyAction = new() { Text = "Nur Geräte mit Handlungsbedarf", AutoSize = true, Checked = false };
     private readonly Button _install = new() { Text = "Jetzt installieren", AutoSize = true, Enabled = false };
+    private readonly Button _installAll = new() { Text = "Alle installieren", AutoSize = true, Enabled = false };
     private readonly Button _excludeVersion = new() { Text = "Diese Version ausschließen", AutoSize = true, Enabled = false };
     private readonly Button _excludeDevice = new() { Text = "Gerät ausschließen", AutoSize = true, Enabled = false };
 
@@ -45,13 +46,19 @@ internal sealed class MainForm : Form
         MinimumSize = new Size(800, 480);
         Font = new Font("Segoe UI", 9f);
 
-        var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = 44, ColumnCount = 2, Padding = new Padding(8, 6, 8, 6) };
+        // Höhen aus der Schriftgröße, damit bei hoher Bildschirmskalierung nichts abgeschnitten wird.
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Padding = new Padding(8, 6, 8, 6) };
+        top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _status.AutoSize = true;
+        _status.Dock = DockStyle.None;
+        _status.Anchor = AnchorStyles.Left;
+        _progress.Height = Math.Max(14, Font.Height * 2 / 3);
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         top.Controls.Add(_status, 0, 0);
         top.Controls.Add(_checkNow, 1, 0);
 
-        _tabs.TabPages.Add(Page("Geräte", _devices, _onlyAction, _install, _excludeVersion, _excludeDevice));
+        _tabs.TabPages.Add(Page("Geräte", _devices, _onlyAction, _install, _installAll, _excludeVersion, _excludeDevice));
         _tabs.TabPages.Add(Page("Verlauf", _history, _export));
         _tabs.TabPages.Add(Page("Sicherungen", _backups, _rollback));
         var settingsPage = new TabPage("Einstellungen") { Padding = new Padding(8) };
@@ -80,6 +87,14 @@ internal sealed class MainForm : Form
             if (Selected() is { OfferKey: { } key } d &&
                 Confirm($"„{d.OfferTitle}“ für {d.Name} jetzt installieren?\n\nVorher werden der bisherige Treiber und ein Wiederherstellungspunkt gesichert."))
                 await Run(ServiceClient.SendAsync(Commands.Approve, key));
+        };
+        _installAll.Click += async (_, _) =>
+        {
+            var offers = OpenOffers();
+            if (offers.Count == 0) return;
+            var list = string.Join("\n", offers.Take(12).Select(d => $"• {d.Name}: {d.Version} → {d.OfferVersion}")) + (offers.Count > 12 ? $"\n… und {offers.Count - 12} weitere" : "");
+            if (Confirm($"Alle {offers.Count} verfügbaren Updates jetzt installieren?\n\n{list}\n\nVorher werden die bisherigen Treiber und ein Wiederherstellungspunkt gesichert."))
+                await Run(ServiceClient.SendAsync(Commands.ApproveAll, offers.Select(d => d.OfferKey!).Distinct().ToList()));
         };
         _excludeVersion.Click += async (_, _) =>
         {
@@ -243,7 +258,7 @@ internal sealed class MainForm : Form
                     Texts.State(d.State),
                     d.OfferVersion ?? (d.OfferKey is null ? "" : "neuer"),
                     d.Note ?? "",
-                ], lvg) { Tag = d, ForeColor = Texts.StateColor(d.State), UseItemStyleForSubItems = true };
+                ], lvg) { Tag = d, ForeColor = Texts.StateColor(d.State), UseItemStyleForSubItems = true, ToolTipText = d.Note ?? "" };
                 _devices.Items.Add(item);
                 if (d.InstanceId == selected) item.Selected = true;
             }
@@ -258,10 +273,16 @@ internal sealed class MainForm : Form
         var d = Selected();
         var busy = _lastStatus?.IsBusy == true;
         _install.Enabled = !busy && d is { OfferKey: not null } && d.State != DeviceState.Ausgeschlossen;
+        _installAll.Enabled = !busy && OpenOffers().Count > 0;
+        _installAll.Text = OpenOffers().Count is var n and > 0 ? $"Alle installieren ({n})" : "Alle installieren";
         _excludeVersion.Enabled = d is { OfferKey: not null };
         _excludeDevice.Enabled = d is not null;
         _excludeDevice.Text = d?.State == DeviceState.Ausgeschlossen ? "Ausschluss aufheben" : "Gerät ausschließen";
     }
+
+    /// <summary>Alle angebotenen Updates, die man selbst freigeben kann (nicht ausgeschlossen).</summary>
+    private List<DeviceStatusDto> OpenOffers() =>
+        _lastStatus?.Devices.Where(d => d.OfferKey is not null && d.State is DeviceState.UpdateVerfuegbar or DeviceState.Wartezeit or DeviceState.FreigabeNoetig).ToList() ?? [];
 
     private DeviceStatusDto? Selected() =>
         _devices.SelectedItems.Count == 1 ? _devices.SelectedItems[0].Tag as DeviceStatusDto : null;
@@ -369,7 +390,8 @@ internal sealed class MainForm : Form
 
     private static ListView NewList(params (string Title, int Width)[] columns)
     {
-        var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false };
+        // Tooltips zeigen lange Hinweise ganz, wenn man mit der Maus darüberfährt.
+        var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false, ShowItemToolTips = true };
         foreach (var (title, width) in columns) list.Columns.Add(title, list.LogicalToDeviceUnits(width));
         // Selbst gezogene Breiten merken, damit die Anpassung sie nicht zurücksetzt.
         list.ColumnWidthChanged += (_, e) => list.Columns[e.ColumnIndex].Tag = list.Columns[e.ColumnIndex].Width;

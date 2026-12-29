@@ -13,6 +13,22 @@ string Expand(string cab)
     return Directory.EnumerateFiles(dir).First();
 }
 
+// Lenovo 80VV (MIIX 720, pc-02)
+foreach (var url in LenovoCatalog.CatalogUrls("80VV", 19045))
+{
+    using var resp = await http.GetAsync(url);
+    Console.WriteLine($"Lenovo 80VV {url}: {(int)resp.StatusCode}");
+    if (!resp.IsSuccessStatusCode) continue;
+    var its = LenovoCatalog.ParseCatalog((await resp.Content.ReadAsStringAsync()).TrimStart('\uFEFF'));
+    Console.WriteLine($"  {its.Count} Pakete");
+    foreach (var item in its)
+    {
+        var bytes = await http.GetByteArrayAsync(item.Location);
+        var p = LenovoCatalog.ParseDescriptor(System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), item.Location);
+        Console.WriteLine(p is null ? $"  (kein Treiber) {item.Location}" : $"  {p.Id} {p.Title} | {p.DriverVersion} | {p.ReleaseDate:yyyy-MM-dd} | {string.Join(" ", p.HardwareIds.Take(3))} | entpackbar={p.ExtractArguments is not null}");
+    }
+}
+
 // Lenovo
 var lenovoUrl = LenovoCatalog.CatalogUrls("81C3", 19045).Last();
 var items = LenovoCatalog.ParseCatalog((await http.GetStringAsync(lenovoUrl)).TrimStart('\uFEFF'));

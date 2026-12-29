@@ -56,6 +56,7 @@ public static class Commands
     public const string SaveSettings = "einstellungen-speichern";
     public const string CheckNow = "jetzt-pruefen";
     public const string Approve = "freigeben";
+    public const string ApproveAll = "alle-freigeben";
     public const string Backups = "sicherungen";
     public const string Rollback = "zuruecksetzen";
     public const string ExcludeDevice = "geraet-ausschliessen";
