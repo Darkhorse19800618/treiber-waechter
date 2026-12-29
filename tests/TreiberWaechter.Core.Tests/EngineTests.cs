@@ -321,13 +321,13 @@ public sealed class EngineTests : IDisposable
     {
         _state.Save(new EngineState());
         _engine.Approve("wu:U1");
-        _conditions.Snapshot = new SystemSnapshot { OnBattery = true, BatteryPercent = 80 };
+        _conditions.Snapshot = new SystemSnapshot { OnBattery = true, BatteryPercent = 22 };
         await _engine.RunCycleAsync(true, CancellationToken.None);
 
         Assert.Empty(_source.Installed);
         Assert.True(_engine.InstallsDeferred);
         Assert.False(_engine.CanInstallNow());
-        Assert.Equal("Akkubetrieb.", _engine.Status.InstallWaitReason);
+        Assert.Equal("Akkubetrieb mit weniger als 25 % Akku.", _engine.Status.InstallWaitReason);
         Assert.Contains("Akkubetrieb", _engine.Status.Devices.Single().Note);
 
         _conditions.Snapshot = new SystemSnapshot();

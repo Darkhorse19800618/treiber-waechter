@@ -32,6 +32,9 @@ public sealed record Settings
     /// <summary>Suche und Download unterhalb dieses Akkustands pausieren (N08).</summary>
     public int MinBatteryPercentForSearch { get; init; } = 20;
 
+    /// <summary>Im Akkubetrieb nur installieren, solange der Akku mindestens so voll ist (Pascal: 25 %). 101 = nie im Akkubetrieb.</summary>
+    public int MinBatteryPercentForInstall { get; init; } = 25;
+
     /// <summary>Bei getakteten Verbindungen nicht suchen oder laden (N08).</summary>
     public bool PauseOnMeteredConnection { get; init; } = true;
 
@@ -58,6 +61,7 @@ public sealed record Settings
         WaitDays = Math.Clamp(WaitDays, 0, 90),
         CheckIntervalHours = Math.Clamp(CheckIntervalHours, 1, 24 * 30),
         MinBatteryPercentForSearch = Math.Clamp(MinBatteryPercentForSearch, 0, 100),
+        MinBatteryPercentForInstall = Math.Clamp(MinBatteryPercentForInstall, 10, 101),
         ModeByClass = new Dictionary<string, UpdateMode>(ModeByClass ?? [], StringComparer.OrdinalIgnoreCase),
         Exclusions = Exclusions ?? [],
     };

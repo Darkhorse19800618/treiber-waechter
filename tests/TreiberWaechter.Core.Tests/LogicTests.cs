@@ -212,7 +212,10 @@ public class ConditionsGuardTests
     {
         Assert.False(ConditionsGuard.CanSearch(new SystemSnapshot { OnBattery = true, BatteryPercent = 10 }, _settings).Allowed);
         Assert.True(ConditionsGuard.CanSearch(new SystemSnapshot { OnBattery = true, BatteryPercent = 80 }, _settings).Allowed);
-        Assert.False(ConditionsGuard.CanInstall(new SystemSnapshot { OnBattery = true, BatteryPercent = 80 }, _settings).Allowed);
+        Assert.True(ConditionsGuard.CanInstall(new SystemSnapshot { OnBattery = true, BatteryPercent = 80 }, _settings).Allowed);
+        Assert.False(ConditionsGuard.CanInstall(new SystemSnapshot { OnBattery = true, BatteryPercent = 24 }, _settings).Allowed);
+        Assert.True(ConditionsGuard.CanInstall(new SystemSnapshot { OnBattery = true, BatteryPercent = 25 }, _settings).Allowed);
+        Assert.False(ConditionsGuard.CanInstall(new SystemSnapshot { OnBattery = true, BatteryPercent = null }, _settings).Allowed);
     }
 
     [Fact]

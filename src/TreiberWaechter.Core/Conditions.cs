@@ -30,12 +30,15 @@ public static class ConditionsGuard
         return (true, "");
     }
 
-    /// <summary>Darf jetzt installiert werden? (F12: nie beim Spielen, im Vollbild oder im Akkubetrieb)</summary>
+    /// <summary>Darf jetzt installiert werden? (F12: nie beim Spielen, im Vollbild oder bei knappem Akku)</summary>
     public static (bool Allowed, string Reason) CanInstall(SystemSnapshot s, Settings settings)
     {
         var search = CanSearch(s, settings);
         if (!search.Allowed) return search;
-        if (s.OnBattery) return (false, "Akkubetrieb.");
+        if (s.OnBattery && (s.BatteryPercent is not { } level || level < settings.MinBatteryPercentForInstall))
+            return (false, settings.MinBatteryPercentForInstall > 100 || s.BatteryPercent is null
+                ? "Akkubetrieb."
+                : $"Akkubetrieb mit weniger als {settings.MinBatteryPercentForInstall} % Akku.");
         if (s.UserBusy) return (false, "Vollbild, Spiel oder Präsentation läuft.");
         return (true, "");
     }

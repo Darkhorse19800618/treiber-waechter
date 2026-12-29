@@ -9,6 +9,7 @@ internal sealed class SettingsPanel : UserControl
     private readonly NumericUpDown _waitDays = new() { Minimum = 0, Maximum = 90, Width = 70 };
     private readonly NumericUpDown _interval = new() { Minimum = 1, Maximum = 720, Width = 70 };
     private readonly NumericUpDown _battery = new() { Minimum = 0, Maximum = 100, Width = 70 };
+    private readonly NumericUpDown _batteryInstall = new() { Minimum = 10, Maximum = 100, Width = 70 };
     private readonly CheckBox _restorePoint = new() { Text = "Ohne Wiederherstellungspunkt nichts installieren (empfohlen)", AutoSize = true };
     private readonly CheckBox _metered = new() { Text = "Bei getakteten Verbindungen (z. B. Mobilfunk) nicht laden", AutoSize = true };
     private readonly DataGridView _classes = new()
@@ -42,6 +43,7 @@ internal sealed class SettingsPanel : UserControl
         layout.Controls.Add(Row("Neue Treiber erst installieren nach", _waitDays, new Label { Text = "Tagen nach dem ersten Fund (vorher über „Installieren“ selbst freigeben)", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
         layout.Controls.Add(Row("Prüfen alle", _interval, new Label { Text = "Stunden", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
         layout.Controls.Add(Row("Im Akkubetrieb nicht suchen unter", _battery, new Label { Text = "% Akku", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
+        layout.Controls.Add(Row("Im Akkubetrieb nur installieren ab", _batteryInstall, new Label { Text = "% Akku", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
         layout.Controls.Add(_restorePoint);
         layout.Controls.Add(_metered);
         layout.Controls.Add(new Label { Text = "Modus je Geräteart:", AutoSize = true, Padding = new Padding(0, 12, 0, 2), Font = new Font(Font, FontStyle.Bold) });
@@ -77,6 +79,7 @@ internal sealed class SettingsPanel : UserControl
         _waitDays.Value = settings.WaitDays;
         _interval.Value = settings.CheckIntervalHours;
         _battery.Value = settings.MinBatteryPercentForSearch;
+        _batteryInstall.Value = Math.Clamp(settings.MinBatteryPercentForInstall, 10, 100);
         _restorePoint.Checked = settings.RequireRestorePoint;
         _metered.Checked = settings.PauseOnMeteredConnection;
 
@@ -118,6 +121,7 @@ internal sealed class SettingsPanel : UserControl
             WaitDays = (int)_waitDays.Value,
             CheckIntervalHours = (int)_interval.Value,
             MinBatteryPercentForSearch = (int)_battery.Value,
+            MinBatteryPercentForInstall = (int)_batteryInstall.Value,
             RequireRestorePoint = _restorePoint.Checked,
             PauseOnMeteredConnection = _metered.Checked,
             ModeByClass = byClass,
