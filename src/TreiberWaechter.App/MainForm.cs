@@ -229,6 +229,7 @@ internal sealed class MainForm : Form
                 HistoryKind.NeustartNoetig => $"   ↻ {i.DeviceName}{versions}: installiert, wirksam nach dem nächsten Neustart.",
                 HistoryKind.Fehlgeschlagen => $"   ✗ {(string.IsNullOrEmpty(i.DeviceName) ? "Installation" : i.DeviceName)}{versions}: {i.Message}",
                 HistoryKind.Zurueckgesetzt => $"   ↩ {i.DeviceName}{versions}: {i.Message}",
+                _ when i.Message.StartsWith("Nicht nötig", StringComparison.Ordinal) => $"   ℹ {i.DeviceName}{versions}: nicht nötig, Windows behält den vorhandenen Treiber.",
                 _ => $"   ℹ {(string.IsNullOrEmpty(i.DeviceName) ? "Hinweis" : i.DeviceName)}{versions}: {i.Message}",
             });
         }

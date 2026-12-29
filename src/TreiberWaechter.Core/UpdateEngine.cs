@@ -202,6 +202,7 @@ public sealed class UpdateEngine
         var waiting = 0;
         var restorePointDone = false;
         var deferred = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var skipped = 0;
         var doneInRun = new Dictionary<string, (string Name, bool Reboot)>(StringComparer.OrdinalIgnoreCase);
         _deferredReason = null;
         _itemIndex = 0;
@@ -290,12 +291,14 @@ public sealed class UpdateEngine
             }
 
             var source = _sources.First(s => s.Id == offer.SourceId);
+            _lastNotApplicable = false;
             if (await InstallOneAsync(device, offer, source, ct))
             {
                 installed++;
                 var reboot = State.PendingVerifications.Any(p => p.OfferKey == offer.Key && Same(p.InstanceId, device.InstanceId));
                 doneInRun.TryAdd(offer.Key, (device.Name, reboot));
             }
+            else if (_lastNotApplicable) skipped++;
             else failed++;
             _itemIndex++;
         }
@@ -306,18 +309,20 @@ public sealed class UpdateEngine
             _status = _status with { Devices = _status.Devices.Select(d => deferred.Contains(d.InstanceId) ? d with { Note = note } : d).ToList() };
         }
 
-        var summary = (installed, failed, waiting) switch
+        var summary = (installed, failed, waiting, skipped) switch
         {
-            (0, 0, 0) => "Alle Treiber sind aktuell.",
+            (0, 0, 0, 0) => "Alle Treiber sind aktuell.",
+            (0, 0, 0, _) => $"Alle Treiber sind aktuell. {skipped} angebotene Updates braucht Windows nicht.",
             _ => string.Join(", ", new[]
             {
                 installed > 0 ? $"{installed} installiert" : null,
                 failed > 0 ? $"{failed} fehlgeschlagen" : null,
+                skipped > 0 ? $"{skipped} nicht nötig" : null,
                 waiting > 0 ? (_deferredReason is { } why ? $"{waiting} wartend ({why.TrimEnd('.')})" : $"{waiting} wartend") : null,
             }.Where(s => s is not null)) + ".",
         };
 
-        if (installed > 0 || failed > 0) await RefreshDevicesAsync(ct);
+        if (installed > 0 || failed > 0 || skipped > 0) await RefreshDevicesAsync(ct);
         return Finish(summary, markChecked: true);
     }
 
@@ -359,7 +364,11 @@ public sealed class UpdateEngine
         if (outcome.Result == InstallResult.Fehlgeschlagen)
         {
             RecordFailure(device, offer, outcome.Message, outcome.NotApplicable);
-            _history.Add(Entry(HistoryKind.Fehlgeschlagen, device, offer, $"Installation fehlgeschlagen: {outcome.Message} Der bisherige Treiber bleibt aktiv."));
+            _lastNotApplicable = outcome.NotApplicable;
+            // Behält Windows nur den besser passenden Treiber, ist nichts kaputt und nichts zu tun: kein roter Fehler.
+            _history.Add(outcome.NotApplicable
+                ? Entry(HistoryKind.Hinweis, device, offer, $"Nicht nötig: {outcome.Message} Der bisherige Treiber bleibt aktiv, es gibt nichts zu tun.")
+                : Entry(HistoryKind.Fehlgeschlagen, device, offer, $"Installation fehlgeschlagen: {outcome.Message} Der bisherige Treiber bleibt aktiv."));
             // Auch nach einem Fehlschlag sicherstellen, dass das Gerät noch läuft.
             var now = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, device.InstanceId));
             if (backup is not null && !device.HasProblem && now is { HasProblem: true })
@@ -709,13 +718,32 @@ public sealed class UpdateEngine
 
     private static string FailKey(DeviceInfo device, DriverOffer offer) => $"{offer.Key}|{device.InstanceId}";
 
+    /// <summary>Lehnt Windows eine Version endgültig ab, gilt das für jede Quelle, die dieselbe Version anbietet.</summary>
+    private static string VersionKey(DeviceInfo device, DriverOffer offer) =>
+        $"version:{DriverVersion.Parse(offer.DriverVersion)?.ToString() ?? offer.DriverVersion}|{device.InstanceId}";
+
     private static bool GaveUp(EngineState state, DeviceInfo device, DriverOffer offer) =>
-        state.FailedAttempts.GetValueOrDefault(FailKey(device, offer)) >= MaxAttemptsPerOffer;
+        state.FailedAttempts.GetValueOrDefault(FailKey(device, offer)) >= MaxAttemptsPerOffer ||
+        RejectedVersionAtLeast(state, device, offer);
+
+    /// <summary>Hat Windows schon diese oder eine höhere Version abgelehnt? Dann ist eine niedrigere erst recht nicht besser.</summary>
+    private static bool RejectedVersionAtLeast(EngineState state, DeviceInfo device, DriverOffer offer)
+    {
+        var mine = DriverVersion.Parse(offer.DriverVersion);
+        var suffix = "|" + device.InstanceId;
+        foreach (var (key, count) in state.FailedAttempts)
+        {
+            if (count <= MaxAttemptsPerOffer || !key.StartsWith("version:", StringComparison.Ordinal) || !key.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+            var text = key["version:".Length..^suffix.Length];
+            if (text == offer.DriverVersion || (mine is not null && DriverVersion.Parse(text) is { } rejected && rejected >= mine)) return true;
+        }
+        return false;
+    }
 
     private static string GaveUpNote(EngineState state, DeviceInfo device, DriverOffer offer)
     {
-        var reason = state.FailedReasons.GetValueOrDefault(FailKey(device, offer)) ?? "";
-        var attempts = state.FailedAttempts.GetValueOrDefault(FailKey(device, offer));
+        var reason = state.FailedReasons.GetValueOrDefault(FailKey(device, offer)) ?? state.FailedReasons.GetValueOrDefault(VersionKey(device, offer)) ?? "";
+        var attempts = Math.Max(state.FailedAttempts.GetValueOrDefault(FailKey(device, offer)), state.FailedAttempts.GetValueOrDefault(VersionKey(device, offer)));
         return attempts > MaxAttemptsPerOffer
             ? $"Version {offer.DriverVersion} wird nicht installiert: {reason} Es wird nicht erneut versucht."
             : $"Version {offer.DriverVersion} nach {attempts} Fehlversuchen nicht mehr versucht: {reason}";
@@ -725,14 +753,14 @@ public sealed class UpdateEngine
     private void RecordFailure(DeviceInfo device, DriverOffer offer, string reason, bool permanent)
     {
         var key = FailKey(device, offer);
+        var versionKey = VersionKey(device, offer);
         _state.Update(s =>
         {
             var count = permanent ? MaxAttemptsPerOffer + 1 : s.FailedAttempts.GetValueOrDefault(key) + 1;
-            return s with
-            {
-                FailedAttempts = new Dictionary<string, int>(s.FailedAttempts) { [key] = count },
-                FailedReasons = new Dictionary<string, string>(s.FailedReasons) { [key] = reason.Trim() },
-            };
+            var attempts = new Dictionary<string, int>(s.FailedAttempts) { [key] = count };
+            var reasons = new Dictionary<string, string>(s.FailedReasons) { [key] = reason.Trim() };
+            if (permanent) { attempts[versionKey] = count; reasons[versionKey] = reason.Trim(); }
+            return s with { FailedAttempts = attempts, FailedReasons = reasons };
         });
         var state = State;
         var note = GaveUp(state, device, offer)
@@ -759,6 +787,8 @@ public sealed class UpdateEngine
             FailedReasons = s.FailedReasons.Where(kv => !Match(kv.Key)).ToDictionary(),
         });
     }
+
+    private bool _lastNotApplicable;
 
     private string Finish(string result, bool markChecked)
     {

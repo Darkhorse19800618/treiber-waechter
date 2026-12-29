@@ -281,6 +281,23 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Version_rejected_by_windows_is_not_retried_from_another_source()
+    {
+        _source.NextResult = InstallResult.Fehlgeschlagen;
+        _source.NotApplicable = true;
+        var result = await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Contains("braucht Windows nicht", result);
+        Assert.DoesNotContain(History, h => h.Kind == HistoryKind.Fehlgeschlagen);
+        // Dieselbe Version aus einem zweiten Paket, und eine ältere: beide nicht mehr versuchen.
+        _source.Offers.Add(_source.Offers[0] with { OfferId = "U2" });
+        _source.Offers.Add(_source.Offers[0] with { OfferId = "U3", DriverVersion = "1.5.0.0" });
+        _engine.Approve("wu:U2");
+        _engine.Approve("wu:U3");
+        await _engine.RunCycleAsync(false, CancellationToken.None);
+        Assert.Single(_source.Installed);
+    }
+
+    [Fact]
     public async Task Package_without_driver_for_device_is_not_retried_and_not_offered()
     {
         _source.NextResult = InstallResult.Fehlgeschlagen;
