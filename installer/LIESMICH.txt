@@ -31,6 +31,13 @@ Hinweis: Weil diese Testversion noch nicht digital signiert ist, kann Windows
 SmartScreen beim Start warnen ("Der Computer wurde durch Windows geschützt").
 Dann auf "Weitere Informationen" und "Trotzdem ausführen" klicken.
 
+Neue Versionen
+--------------
+Ab Version 0.6.0 hält sich der Treiber-Wächter selbst aktuell. Er sucht alle
+12 Stunden nach einer neuen Version, prüft ihre Signatur und startet kurz neu.
+Startet die neue Version nicht, kommt die alte von selbst zurück. Abschalten oder
+sofort suchen: Reiter "Einstellungen".
+
 Wenn ein Treiber Probleme macht
 -------------------------------
 Reiter "Sicherungen": Gerät auswählen, "Auf diese Version zurücksetzen".

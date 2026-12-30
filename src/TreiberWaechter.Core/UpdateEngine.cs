@@ -107,6 +107,25 @@ public sealed class UpdateEngine
         }
     }
 
+    /// <summary>
+    /// Führt etwas aus, während garantiert kein Treiber installiert oder zurückgesetzt wird (Selbstaktualisierung).
+    /// Der Rückruf meldet Tätigkeit und Fortschritt in Prozent an die Oberfläche.
+    /// </summary>
+    public async Task RunExclusiveAsync(Func<Action<string, int>, Task> action, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            await action((text, percent) => { _activity = text; _progress = percent; });
+        }
+        finally
+        {
+            _activity = null;
+            _progress = -1;
+            _gate.Release();
+        }
+    }
+
     private static readonly HistoryKind[] RunResultKinds =
         [HistoryKind.Installiert, HistoryKind.NeustartNoetig, HistoryKind.Fehlgeschlagen, HistoryKind.Zurueckgesetzt, HistoryKind.Hinweis];
 

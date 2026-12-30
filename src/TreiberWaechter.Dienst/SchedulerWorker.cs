@@ -8,16 +8,36 @@ public sealed class CheckTrigger
 {
     private readonly SemaphoreSlim _signal = new(0, 1);
 
+    private int _drivers, _program;
+
     public void Fire()
+    {
+        Interlocked.Exchange(ref _drivers, 1);
+        Release();
+    }
+
+    /// <summary>Nur nach einer neuen Version des Treiber-Wächters suchen.</summary>
+    public void FireProgramUpdate()
+    {
+        Interlocked.Exchange(ref _program, 1);
+        Release();
+    }
+
+    private void Release()
     {
         try { _signal.Release(); } catch (SemaphoreFullException) { /* schon angestoßen */ }
     }
 
-    public Task<bool> WaitAsync(TimeSpan timeout, CancellationToken ct) => _signal.WaitAsync(timeout, ct);
+    /// <summary>Wartet und meldet, was von Hand angestoßen wurde.</summary>
+    public async Task<(bool Drivers, bool Program)> WaitAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        await _signal.WaitAsync(timeout, ct);
+        return (Interlocked.Exchange(ref _drivers, 0) == 1, Interlocked.Exchange(ref _program, 0) == 1);
+    }
 }
 
 /// <summary>Zeitplan (F04): Prüfung nach Intervall, zusätzlich manuell auslösbar.</summary>
-public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, ILogger<SchedulerWorker> logger) : BackgroundService
+public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, SelfUpdater updater, ILogger<SchedulerWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(15);
@@ -34,20 +54,26 @@ public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, I
             logger.LogWarning(ex, "Zugriffsrechte des Datenordners konnten nicht gesetzt werden.");
         }
 
+        await Safe(() => { updater.Reconcile(); return Task.CompletedTask; }, "Selbstaktualisierung auswerten");
         await Safe(() => engine.RefreshDevicesAsync(stoppingToken), "Geräte einlesen");
         await Safe(() => engine.VerifyPendingAsync(stoppingToken), "Kontrolle nach Neustart");
 
         // Den Systemstart nicht ausbremsen. Ein Klick auf „Jetzt prüfen“ verkürzt die Wartezeit.
-        var manual = await trigger.WaitAsync(StartupDelay, stoppingToken);
+        var (manual, program) = await trigger.WaitAsync(StartupDelay, stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            if (program) await Safe(() => updater.RunAsync(manual: true, stoppingToken), "Selbstaktualisierung");
+
             // Wartende Installationen (Akku, Vollbild, hohe Last) starten von selbst, sobald es wieder passt.
             var resume = engine.InstallsDeferred && engine.CanInstallNow();
             if (manual || resume || engine.IsCheckDue())
                 await Safe(() => engine.RunCycleAsync(manual, stoppingToken), "Prüflauf");
 
-            manual = await trigger.WaitAsync(engine.InstallsDeferred ? DeferredPollInterval : PollInterval, stoppingToken);
+            // Nach einer Prüfung von Hand erst beim nächsten Takt, damit das Ergebnis im Fenster stehen bleibt.
+            if (!manual && updater.IsDue()) await Safe(() => updater.RunAsync(manual: false, stoppingToken), "Selbstaktualisierung");
+
+            (manual, program) = await trigger.WaitAsync(engine.InstallsDeferred ? DeferredPollInterval : PollInterval, stoppingToken);
         }
     }
 

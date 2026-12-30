@@ -43,6 +43,8 @@ public sealed record StatusDto
     /// <summary>Ergebnis des letzten Laufs, damit die Oberfläche eine deutliche Rückmeldung zeigen kann.</summary>
     public RunResultDto? LastRun { get; init; }
     public int PendingReboots { get; init; }
+    /// <summary>Letzte Meldung der Selbstaktualisierung.</summary>
+    public string? ProgramUpdateMessage { get; init; }
     public string ServiceVersion { get; init; } = "";
     public List<DeviceStatusDto> Devices { get; init; } = [];
 }
@@ -62,6 +64,7 @@ public static class Commands
     public const string ExcludeDevice = "geraet-ausschliessen";
     public const string ExcludeOffer = "version-ausschliessen";
     public const string RemoveExclusion = "ausschluss-entfernen";
+    public const string UpdateProgram = "programm-aktualisieren";
     public const string UserBusy = "nutzer-beschaeftigt";
 }
 

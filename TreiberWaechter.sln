@@ -23,6 +23,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TreiberWaechter.Pruefdienst
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TreiberWaechter.Pruefdienst.Tests", "tests\TreiberWaechter.Pruefdienst.Tests\TreiberWaechter.Pruefdienst.Tests.csproj", "{84A5BB9D-CF8E-480B-A128-DE96AB3367A9}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "veroeffentlichung", "veroeffentlichung", "{13FCD4D2-7140-B81D-D1B6-4E2638D8A774}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TreiberWaechter.Veroeffentlichen", "veroeffentlichung\TreiberWaechter.Veroeffentlichen\TreiberWaechter.Veroeffentlichen.csproj", "{4B7100D4-57CF-41EC-B17B-DE3B8C132629}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -117,6 +121,18 @@ Global
 		{84A5BB9D-CF8E-480B-A128-DE96AB3367A9}.Release|x64.Build.0 = Release|Any CPU
 		{84A5BB9D-CF8E-480B-A128-DE96AB3367A9}.Release|x86.ActiveCfg = Release|Any CPU
 		{84A5BB9D-CF8E-480B-A128-DE96AB3367A9}.Release|x86.Build.0 = Release|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Debug|x64.Build.0 = Debug|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Debug|x86.Build.0 = Debug|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Release|x64.ActiveCfg = Release|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Release|x64.Build.0 = Release|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Release|x86.ActiveCfg = Release|Any CPU
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -129,5 +145,6 @@ Global
 		{40C8284F-5536-4C37-BDF7-880A6B481AE3} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{A8B580AC-56ED-4AB0-A99F-5E25DA774893} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 		{84A5BB9D-CF8E-480B-A128-DE96AB3367A9} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{4B7100D4-57CF-41EC-B17B-DE3B8C132629} = {13FCD4D2-7140-B81D-D1B6-4E2638D8A774}
 	EndGlobalSection
 EndGlobal

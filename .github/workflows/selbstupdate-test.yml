@@ -1,0 +1,39 @@
+# Spielt die Selbstaktualisierung auf einem echten Windows durch: einmal mit einer guten, einmal mit einer kaputten Version.
+# Verwendet einen Wegwerf-Schlüssel und einen lokalen Webserver, nie den echten Schlüssel.
+name: Selbstupdate-Test
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - run: bash tests/selbstupdate/bauen.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selbstupdate-pakete
+          path: artifacts/e2e
+          retention-days: 1
+          compression-level: 0
+
+  windows:
+    needs: bauen
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: selbstupdate-pakete
+          path: e2e
+      - shell: pwsh
+        run: ./tests/selbstupdate/test.ps1 -Pakete e2e

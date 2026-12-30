@@ -1,0 +1,78 @@
+# Stellt eine neue Programmversion bereit, sobald auf main eine neue Versionsnummer steht.
+# Alle eingerichteten Treiber-Wächter ab 0.6.0 holen sie sich danach von selbst.
+name: Veröffentlichung
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Directory.Build.props"
+      - ".github/workflows/veroeffentlichung.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veroeffentlichung
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      neu: ${{ steps.v.outputs.neu }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -oP '(?<=<Version>)[0-9]+\.[0-9]+\.[0-9]+(?=</Version>)' Directory.Build.props)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "Version $version gibt es schon."
+            echo "neu=nein" >> "$GITHUB_OUTPUT"
+          else
+            echo "neu=ja" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows-test:
+    needs: version
+    if: github.ref == 'refs/heads/main' && needs.version.outputs.neu == 'ja'
+    uses: ./.github/workflows/selbstupdate-test.yml
+
+  bereitstellen:
+    needs: [version, windows-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Bauen und testen
+        run: ./build.sh
+      - name: Signieren
+        env:
+          TW_SIGNING_KEY: ${{ secrets.TW_SIGNING_KEY }}
+        run: |
+          mkdir ausgabe
+          dotnet run --project veroeffentlichung/TreiberWaechter.Veroeffentlichen -c Release -- "artifacts/TreiberWaechter-$VERSION.zip" "$VERSION" ausgabe/programm.json
+      - name: Paket hochladen
+        run: gh release create "v$VERSION" "artifacts/TreiberWaechter-$VERSION.zip" --target "$GITHUB_SHA" --title "Treiber-Wächter $VERSION" --notes "Treiber-Wächter ab 0.6.0 richtet diese Version von selbst ein. Zum ersten Einrichten die ZIP-Datei entpacken und Installieren.cmd starten."
+      - name: Version freigeben
+        # Erst jetzt sehen die PCs die neue Version.
+        run: |
+          cd ausgabe
+          git init -q -b programm
+          git config user.name "Veroeffentlichung"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add programm.json
+          git commit -q -m "Version $VERSION"
+          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" programm
