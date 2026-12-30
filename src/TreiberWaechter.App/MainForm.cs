@@ -86,7 +86,8 @@ internal sealed class MainForm : Form
         _install.Click += async (_, _) =>
         {
             if (Selected() is { OfferKey: { } key } d &&
-                Confirm($"„{d.OfferTitle}“ für {d.Name} jetzt installieren?\n\nVorher werden der bisherige Treiber und ein Wiederherstellungspunkt gesichert."))
+                Confirm((d.State == DeviceState.Konflikt ? $"Version {d.Version} wurde nicht vom Treiber-Wächter eingerichtet. Tauscht Windows sie danach wieder, fragt der Treiber-Wächter erneut.\n\n" : "") +
+                        $"„{d.OfferTitle}“ für {d.Name} jetzt installieren?\n\nVorher werden der bisherige Treiber und ein Wiederherstellungspunkt gesichert."))
                 await Run(ServiceClient.SendAsync(Commands.Approve, key));
         };
         _installAll.Click += async (_, _) =>
@@ -256,6 +257,7 @@ internal sealed class MainForm : Form
         var parts = new List<string> { $"{s.Devices.Count} Geräte" };
         if (updates > 0) parts.Add($"{updates} Updates verfügbar");
         if (problems > 0) parts.Add($"{problems} mit Problem");
+        if (s.Devices.Count(d => d.State == DeviceState.Konflikt) is var conflicts and > 0) parts.Add($"{conflicts} mit Konflikt");
         if (s.PendingReboots > 0) parts.Add("Neustart ausstehend");
         var check = s.IsBusy && s.Activity is { } a
             ? a
@@ -303,6 +305,7 @@ internal sealed class MainForm : Form
         _installAll.Enabled = !busy && OpenOffers().Count > 0;
         _installAll.Text = OpenOffers().Count is var n and > 0 ? $"Alle installieren ({n})" : "Alle installieren";
         _excludeVersion.Enabled = d is { OfferKey: not null };
+        _excludeVersion.Text = d?.State == DeviceState.Konflikt ? "Installierte Version behalten" : "Diese Version ausschließen";
         _excludeDevice.Enabled = d is not null;
         _excludeDevice.Text = d?.State == DeviceState.Ausgeschlossen ? "Ausschluss aufheben" : "Gerät ausschließen";
     }

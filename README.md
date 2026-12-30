@@ -32,6 +32,13 @@ Acer war nicht erreichbar, der Fujitsu-Katalog enthält nur Server.
 Ablauf eines Updates: erkennen → suchen → prüfen → sichern (Treiberpaket und Wiederherstellungspunkt) →
 installieren → kontrollieren. Läuft das Gerät danach nicht, wird automatisch zurückgesetzt und die Version gesperrt.
 
+## Zusammenspiel mit Windows Update
+
+Der Treiber-Wächter merkt sich, welche Version er je Gerät installiert hat (`EngineState.InstalledDrivers`). Setzt Windows
+Update oder ein anderes Programm danach eine ältere Version ein, zeigt das Gerät „Konflikt, bitte entscheiden“ und nichts
+wechselt von selbst zurück (`DriverConflicts`). Neuere oder genauer passende Treiber von Windows bleiben ohne Rückfrage.
+Solange Windows Update selbst installiert, warten eigene Installationen.
+
 ## Stand gegenüber dem Lastenheft
 
 Umgesetzt: F01–F16 und F17 (Export), F20, N01, N02 (Sperrliste: `DriverBlocklist`, Prüfdienst und PC-Herstellerpakete), N03, N04, N05, N06, N08, N09, N10, N12.

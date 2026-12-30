@@ -183,6 +183,7 @@ public sealed class UpdateEngine
         }
 
         _progress = 45;
+        var conflicts = DetectExternalChanges(devices);
         var state = State;
         var approved = state.ApprovedOffers.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var now = _time.GetUtcNow().UtcDateTime;
@@ -201,6 +202,10 @@ public sealed class UpdateEngine
             var gaveUp = usable.Where(o => GaveUp(state, device, o)).ToList();
             var offer = UpdatePlanner.PickBest(device, usable.Except(gaveUp), RankOf);
             var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved, firstSeen.GetValueOrDefault(offer.Key));
+            // Nie von selbst zurückwechseln, sonst tauschen Windows Update und Treiber-Wächter endlos hin und her.
+            if (decision is { Kind: not DecisionKind.Uebersprungen } && !approved.Contains(offer!.Key) &&
+                conflicts.TryGetValue(device.InstanceId, out var conflict))
+                decision = new(DecisionKind.Konflikt, conflict.ConflictNote ?? "");
             if (offer is not null && decision is not null) plan.Add((device, offer, decision));
             var dto = ToDto(device, offer, decision, settings);
             if (offer is null && dto.Note is null && UpdatePlanner.NewerButLessSpecific(device, offers) is { } blocked)
@@ -211,6 +216,9 @@ public sealed class UpdateEngine
                 };
             if (offer is null && UpdatePlanner.PickBest(device, gaveUp, RankOf) is { } failedOffer)
                 dto = dto with { Note = GaveUpNote(state, device, failedOffer) };
+            // Der Konflikt bleibt sichtbar, auch wenn die Quelle die Version gerade nicht liefert.
+            if (offer is null && dto.State == DeviceState.Aktuell && conflicts.TryGetValue(device.InstanceId, out var open))
+                dto = ShowConflict(dto, open) with { Note = open.ConflictNote + " (Die neuere Version war bei dieser Prüfung nicht verfügbar.)" };
             dtos.Add(dto);
         }
 
@@ -219,6 +227,8 @@ public sealed class UpdateEngine
         var installed = 0;
         var failed = 0;
         var waiting = 0;
+        var undecided = 0;
+        var changedMeanwhile = false;
         var restorePointDone = false;
         var deferred = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var skipped = 0;
@@ -234,8 +244,9 @@ public sealed class UpdateEngine
             return $"Testlauf: {plan.Count(p => p.Decision.Kind != DecisionKind.Uebersprungen)} Updates gefunden, nichts installiert.";
         }
 
-        foreach (var (device, offer, decision) in plan)
+        foreach (var (found, offer, decision) in plan)
         {
+            var device = found;
             ct.ThrowIfCancellationRequested();
             switch (decision.Kind)
             {
@@ -244,6 +255,9 @@ public sealed class UpdateEngine
                 case DecisionKind.NurMelden:
                     waiting++;
                     Announce(device, offer, decision);
+                    continue;
+                case DecisionKind.Konflikt:
+                    undecided++;
                     continue;
                 case DecisionKind.Installieren:
                     break;
@@ -302,11 +316,35 @@ public sealed class UpdateEngine
                         _history.Add(Entry(HistoryKind.Installiert, device, offer,
                             $"Zusammen mit „{first.Name}“ installiert (dasselbe Treiberpaket), Gerät arbeitet normal."));
                         ResetFailures(offer.Key, device.InstanceId);
+                        RememberInstalled(current!, offer.Key);
                     }
                     installed++;
                     _itemIndex++;
                     continue;
                 }
+            }
+
+            // Die Suche dauert Minuten. Hat Windows Update den Treiber inzwischen gewechselt, zählt der neue Stand.
+            var devicesNow = await _inventory.GetDevicesAsync(ct);
+            if (devicesNow.FirstOrDefault(d => Same(d.InstanceId, device.InstanceId)) is { } latest &&
+                !DriverConflicts.SameVersion(latest.Driver?.Version, device.Driver?.Version))
+            {
+                if (!DriverVersion.IsNewer(offer, latest.Driver) || UpdatePlanner.InstalledMatchesMoreSpecifically(latest, offer))
+                {
+                    _history.Add(Entry(HistoryKind.Hinweis, device, offer,
+                        $"Nicht nötig: Während der Prüfung wurde schon Version {latest.Driver?.Version} eingerichtet. Es gibt nichts zu tun."));
+                    skipped++;
+                    _itemIndex++;
+                    continue;
+                }
+                changedMeanwhile = true;
+                if (!approved.Contains(offer.Key) && DetectExternalChanges(devicesNow, ownChanges: true).ContainsKey(device.InstanceId))
+                {
+                    undecided++;
+                    _itemIndex++;
+                    continue;
+                }
+                device = latest;
             }
 
             var source = _sources.First(s => s.Id == offer.SourceId);
@@ -328,7 +366,7 @@ public sealed class UpdateEngine
             _status = _status with { Devices = _status.Devices.Select(d => deferred.Contains(d.InstanceId) ? d with { Note = note } : d).ToList() };
         }
 
-        var summary = (installed, failed, waiting, skipped) switch
+        var summary = (installed, failed, waiting + undecided, skipped) switch
         {
             (0, 0, 0, 0) => "Alle Treiber sind aktuell.",
             (0, 0, 0, _) => $"Alle Treiber sind aktuell. {skipped} angebotene Updates braucht Windows nicht.",
@@ -338,10 +376,11 @@ public sealed class UpdateEngine
                 failed > 0 ? $"{failed} fehlgeschlagen" : null,
                 skipped > 0 ? $"{skipped} nicht nötig" : null,
                 waiting > 0 ? (_deferredReason is { } why ? $"{waiting} wartend ({why.TrimEnd('.')})" : $"{waiting} wartend") : null,
+                undecided > 0 ? $"{undecided} mit Konflikt, bitte entscheiden" : null,
             }.Where(s => s is not null)) + ".",
         };
 
-        if (installed > 0 || failed > 0 || skipped > 0) await RefreshDevicesAsync(ct);
+        if (installed > 0 || failed > 0 || skipped > 0 || changedMeanwhile) await RefreshDevicesAsync(ct, ownChanges: true);
         return Finish(summary, markChecked: true);
     }
 
@@ -486,6 +525,7 @@ public sealed class UpdateEngine
                 Message = "Treiber installiert, Gerät arbeitet normal.",
             });
             ResetFailures(pending.OfferKey, device.InstanceId);
+            RememberInstalled(device, pending.OfferKey);
             return true;
         }
 
@@ -542,7 +582,7 @@ public sealed class UpdateEngine
                 await VerifyAsync(p, ct);
                 _state.Update(s => s with { PendingVerifications = s.PendingVerifications.Where(x => x != p).ToList() });
             }
-            await RefreshDevicesAsync(ct);
+            await RefreshDevicesAsync(ct, ownChanges: true);
         }
         finally
         {
@@ -571,6 +611,7 @@ public sealed class UpdateEngine
             var (ok, message) = await _backup.RestoreAsync(backup, ct);
             if (ok)
             {
+                ForgetInstalled(backup.InstanceId);
                 if (backup.ReplacedByOfferKey is { } key && current is not null)
                     ExcludeOffer(current, key, backup.ReplacedByVersion, "Vom Nutzer zurückgesetzt.");
                 if (backup.ReplacedByInfName is { } newInf && !Same(newInf, Path.GetFileName(backup.InfPath)))
@@ -635,6 +676,22 @@ public sealed class UpdateEngine
                 },
             ],
         });
+        if (offerKey is not null)
+        {
+            // Bei einem Konflikt heißt das: Die Version von Windows bleibt.
+            ForgetInstalled(instanceId);
+            _status = _status with
+            {
+                Devices = _status.Devices.Select(d => Same(d.InstanceId, instanceId) && d.OfferKey == offerKey
+                    ? d with
+                    {
+                        State = d.State is DeviceState.Problem or DeviceState.KeinTreiber ? d.State : DeviceState.Aktuell,
+                        OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null,
+                        Note = $"Version {d.OfferVersion} ausgeschlossen, der installierte Treiber bleibt.",
+                    }
+                    : d).ToList(),
+            };
+        }
         RecomputeStates();
     }
 
@@ -649,9 +706,10 @@ public sealed class UpdateEngine
     }
 
     /// <summary>Liest die Geräte neu ein, ohne online zu suchen (z. B. beim Start des Dienstes).</summary>
-    public async Task RefreshDevicesAsync(CancellationToken ct)
+    public async Task RefreshDevicesAsync(CancellationToken ct, bool ownChanges = false)
     {
         var devices = await _inventory.GetDevicesAsync(ct);
+        var conflicts = DetectExternalChanges(devices, ownChanges);
         var settings = Settings;
         var previous = _status.Devices.ToDictionary(d => d.InstanceId, StringComparer.OrdinalIgnoreCase);
         var dtos = devices.OrderBy(d => d.DeviceClass).ThenBy(d => d.Name).Select(d =>
@@ -660,9 +718,125 @@ public sealed class UpdateEngine
             // Bekannte Angebote behalten, solange der Treiber sich nicht geändert hat.
             if (previous.TryGetValue(d.InstanceId, out var old) && old.OfferKey is not null && old.Version == dto.Version && dto.State == DeviceState.Aktuell)
                 dto = dto with { State = old.State, OfferKey = old.OfferKey, OfferTitle = old.OfferTitle, OfferVersion = old.OfferVersion, OfferDate = old.OfferDate, Note = old.Note };
+            // Ein Konflikt ist auch ohne neue Suche entscheidbar (z. B. gleich nach dem Neustart).
+            else if (dto.State == DeviceState.Aktuell && conflicts.TryGetValue(d.InstanceId, out var c))
+                dto = ShowConflict(dto, c);
             return dto;
         }).ToList();
         _status = _status with { Devices = dtos };
+    }
+
+    /// <summary>Vom Dienst gesetzt: Hat Windows Update seit diesem Zeitpunkt einen Treiber mit dieser Version eingerichtet?</summary>
+    public Func<string, DateTime, bool>? InstalledByWindowsUpdate { get; init; }
+
+    /// <summary>
+    /// Vergleicht die Treiber mit dem, was der Treiber-Wächter selbst installiert hat, und liefert die offenen Konflikte je Gerät.
+    /// Neue Konflikte kommen einmal in den Verlauf (und damit als Benachrichtigung auf den Bildschirm).
+    /// </summary>
+    private Dictionary<string, InstalledRecord> DetectExternalChanges(IReadOnlyList<DeviceInfo> devices, bool ownChanges = false)
+    {
+        var result = new Dictionary<string, InstalledRecord>(StringComparer.OrdinalIgnoreCase);
+        if (DryRun) return result;
+        var state = State;
+        var records = new List<InstalledRecord>();
+        var known = state.InstalledDrivers.ToDictionary(r => r.InstanceId, StringComparer.OrdinalIgnoreCase);
+        var byId = devices.ToDictionary(d => d.InstanceId, StringComparer.OrdinalIgnoreCase);
+
+        // Installationen aus Versionen ohne dieses Gedächtnis: Die Sicherung sagt, wodurch sie ersetzt wurde.
+        foreach (var b in state.Backups.OrderBy(b => b.CreatedAt))
+            if (!known.ContainsKey(b.InstanceId) && b.ReplacedByOfferKey is { } key && byId.TryGetValue(b.InstanceId, out var d) &&
+                d.Driver?.Version is { } v && DriverConflicts.SameVersion(v, b.ReplacedByVersion))
+                known[b.InstanceId] = Record(d, key, b.CreatedAt);
+
+        foreach (var record in known.Values)
+        {
+            // Nicht angeschlossen, oder unsere eigene Installation wartet noch auf den Neustart: später beurteilen.
+            if (!byId.TryGetValue(record.InstanceId, out var device) || state.PendingVerifications.Any(p => Same(p.InstanceId, record.InstanceId)))
+            {
+                records.Add(record);
+                continue;
+            }
+            var current = device.Driver?.Version;
+            switch (DriverConflicts.Classify(record, device))
+            {
+                case ExternalChange.Keiner:
+                    records.Add(record with { ReplacedByVersion = null, ConflictNote = null });
+                    break;
+                case ExternalChange.Abgeloest:
+                    // Ein Paket des Treiber-Wächters kann weitere Geräte mit aktualisieren; das ist kein fremder Wechsel.
+                    if (ownChanges) records.Add(Record(device, record.OfferKey, _time.GetUtcNow().UtcDateTime));
+                    else _log($"{device.Name}: {WhoChanged(record, current!)} Version {current} eingerichtet (vorher {record.Version}).");
+                    break;
+                case ExternalChange.Konflikt:
+                    var open = record;
+                    if (!DriverConflicts.SameVersion(record.ReplacedByVersion, current))
+                    {
+                        open = record with
+                        {
+                            ReplacedByVersion = current,
+                            ConflictNote = $"{WhoChanged(record, current!)} Version {record.Version} durch die ältere Version {current} ersetzt. " +
+                                           "Bitte entscheiden: „Jetzt installieren“ holt die neuere zurück, „Installierte Version behalten“ lässt es so.",
+                        };
+                        if (!Settings.IsDeviceExcluded(device.InstanceId))
+                            _history.Add(new HistoryEntry
+                            {
+                                Time = _time.GetUtcNow().UtcDateTime,
+                                Kind = HistoryKind.Hinweis,
+                                DeviceName = device.Name,
+                                InstanceId = device.InstanceId,
+                                OldVersion = record.Version,
+                                NewVersion = current,
+                                Message = open.ConflictNote,
+                            });
+                    }
+                    records.Add(open);
+                    result[device.InstanceId] = open;
+                    break;
+            }
+        }
+        if (!records.SequenceEqual(state.InstalledDrivers)) _state.Update(s => s with { InstalledDrivers = records });
+        return result;
+    }
+
+    private static DeviceStatusDto ShowConflict(DeviceStatusDto dto, InstalledRecord c) => dto with
+    {
+        State = DeviceState.Konflikt, OfferKey = c.OfferKey, OfferTitle = $"Version {c.Version}", OfferVersion = c.Version, OfferDate = c.Date, Note = c.ConflictNote,
+    };
+
+    private string WhoChanged(InstalledRecord record, string current)
+    {
+        try
+        {
+            if (InstalledByWindowsUpdate?.Invoke(current, record.InstalledAt) == true) return "Windows Update hat";
+        }
+        catch (Exception ex)
+        {
+            _log($"Updateverlauf von Windows nicht lesbar: {ex.Message}");
+        }
+        return "Windows oder ein anderes Programm hat";
+    }
+
+    private static InstalledRecord Record(DeviceInfo device, string offerKey, DateTime at) => new()
+    {
+        InstanceId = device.InstanceId,
+        OfferKey = offerKey,
+        Version = device.Driver!.Version!,
+        Date = device.Driver.Date,
+        MatchedHardwareId = device.Driver.MatchedHardwareId,
+        InstalledAt = at,
+    };
+
+    private void RememberInstalled(DeviceInfo device, string offerKey)
+    {
+        if (device.Driver?.Version is null) return;
+        var record = Record(device, offerKey, _time.GetUtcNow().UtcDateTime);
+        _state.Update(s => s with { InstalledDrivers = [.. s.InstalledDrivers.Where(r => !Same(r.InstanceId, device.InstanceId)), record] });
+    }
+
+    private void ForgetInstalled(string instanceId)
+    {
+        if (State.InstalledDrivers.Any(r => Same(r.InstanceId, instanceId)))
+            _state.Update(s => s with { InstalledDrivers = s.InstalledDrivers.Where(r => !Same(r.InstanceId, instanceId)).ToList() });
     }
 
     private void RecomputeStates()

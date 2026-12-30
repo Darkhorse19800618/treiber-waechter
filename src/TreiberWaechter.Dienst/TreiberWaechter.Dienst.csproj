@@ -7,6 +7,9 @@
     <AssemblyName>TreiberWaechter.Dienst</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- Hintergrundprogramm: wenig Speicher ist wichtiger als höchste Geschwindigkeit. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>

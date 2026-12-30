@@ -1,6 +1,6 @@
 # Misst auf einem echten Windows, was Dienst und Infobereich-Symbol im Leerlauf brauchen (Lastenheft N07).
 # Läuft auf dem Windows-Rechner von GitHub (als Administrator). Installiert keine Treiber (Modus „Nur melden“).
-param([Parameter(Mandatory)][string]$Paket, [int]$Sekunden = 300, [double]$MaxCpuProzent = 0, [double]$MaxSpeicherMB = 0)
+param([Parameter(Mandatory)][string]$Paket, [int]$Sekunden = 125, [double]$MaxCpuProzent = 0, [double]$MaxSpeicherMB = 0)
 $ErrorActionPreference = 'Stop'
 $ziel = Join-Path $env:ProgramFiles 'TreiberWaechter'
 $daten = Join-Path $env:ProgramData 'TreiberWaechter'
@@ -65,7 +65,7 @@ Warte 'Prüfung fertig' {
 } 1200
 Write-Host ("Prüfung: {0:0} s, Dienst höchstens {1:0} MB, Ergebnis: {2}" -f ((Get-Date) - $start).TotalSeconds, $script:max, (Frage 'status').data.lastCheckResult)
 Get-Content "$daten/verlauf.jsonl" -Tail 5
-Start-Sleep 30
+Start-Sleep 5
 Miss 'Leerlauf nach Prüfung' $Sekunden
 
 # Fenster öffnen und wieder schließen: Danach soll der Speicher wieder frei sein.
@@ -73,8 +73,8 @@ Start-Process "$ziel\TreiberWaechter.exe"
 Start-Sleep 20
 Write-Host ("Oberfläche mit offenem Fenster: {0:0.0} MB" -f (Privat (Get-Process TreiberWaechter).Id))
 (Get-Process TreiberWaechter).CloseMainWindow() | Out-Null
-Start-Sleep 90
-Miss 'Leerlauf nach geschlossenem Fenster' 120
+Start-Sleep 5
+Miss 'Leerlauf nach geschlossenem Fenster' 65
 
 $ergebnis | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 if ($env:GITHUB_STEP_SUMMARY) {

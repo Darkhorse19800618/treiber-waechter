@@ -12,6 +12,7 @@ namespace TreiberWaechter.Windows;
 public sealed class WindowsUpdateDriverSource(Action<string>? log = null) : IDriverSource
 {
     public const string SourceId = "wu";
+    internal const string ClientId = "Treiber-Waechter";
 
     // Ergebniscodes der Windows Update Agent API (OperationResultCode).
     private const int OrcSucceeded = 2;
@@ -141,7 +142,7 @@ public sealed class WindowsUpdateDriverSource(Action<string>? log = null) : IDri
     {
         var type = Type.GetTypeFromProgID("Microsoft.Update.Session", throwOnError: true)!;
         dynamic session = Activator.CreateInstance(type)!;
-        session.ClientApplicationID = "Treiber-Waechter";
+        session.ClientApplicationID = ClientId;
         return session;
     }
 

@@ -24,15 +24,15 @@ public static class AtomicFile
     /// Schreibt erst in eine temporäre Datei und ersetzt dann das Original.
     /// Ein Stromausfall hinterlässt so nie eine halb geschriebene Datei (N05).
     /// </summary>
-    public static void WriteAllText(string path, string content)
+    public static void WriteAllText(string path, string content) => WriteAllBytes(path, new UTF8Encoding(false).GetBytes(content));
+
+    public static void WriteAllBytes(string path, byte[] content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temp = path + ".tmp";
         using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
         {
-            writer.Write(content);
-            writer.Flush();
+            stream.Write(content);
             stream.Flush(flushToDisk: true);
         }
         File.Move(temp, path, overwrite: true);
@@ -85,7 +85,11 @@ public sealed record HistoryEntry
 /// <summary>Verlauf als JSON-Lines-Datei: jede Zeile ein Eintrag, nur anhängen.</summary>
 public sealed class HistoryStore(string path)
 {
+    private const int CachedEntries = 200;
     private readonly Lock _gate = new();
+    // Die Oberfläche fragt jede Minute; dafür nicht jedes Mal die ganze, über Jahre wachsende Datei lesen.
+    private IReadOnlyList<HistoryEntry>? _latest;
+    private (long Length, DateTime Written) _latestStamp;
 
     public string Path => path;
 
@@ -107,7 +111,10 @@ public sealed class HistoryStore(string path)
     {
         lock (_gate)
         {
-            if (!File.Exists(path)) return [];
+            var file = new FileInfo(path);
+            if (!file.Exists) return [];
+            var stamp = (file.Length, file.LastWriteTimeUtc);
+            if (max <= CachedEntries && _latest is not null && _latestStamp == stamp) return _latest.Take(max).ToList();
             var result = new List<HistoryEntry>();
             foreach (var line in File.ReadLines(path))
             {
@@ -122,6 +129,8 @@ public sealed class HistoryStore(string path)
                 }
             }
             result.Reverse();
+            _latest = result.Take(CachedEntries).ToList();
+            _latestStamp = stamp;
             return result.Take(max).ToList();
         }
     }
@@ -169,4 +178,6 @@ public sealed record EngineState
     public Dictionary<string, string> FailedReasons { get; init; } = [];
     /// <summary>Wann ein Angebot (Quelle:ID) auf diesem PC zum ersten Mal gefunden wurde. Ab da läuft die Wartezeit.</summary>
     public Dictionary<string, DateTime> FirstSeenOffers { get; init; } = [];
+    /// <summary>Welche Version der Treiber-Wächter je Gerät zuletzt installiert hat.</summary>
+    public List<InstalledRecord> InstalledDrivers { get; init; } = [];
 }
