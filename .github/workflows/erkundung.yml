@@ -1,6 +1,6 @@
-# erkundung Lenovo-Chipsatz 4
+# Vorübergehend: prüft, welche weiteren Hersteller sich als Quelle eignen. Liest nur Listen und lädt einzelne
+# Pakete zum Ansehen (entpacken, Signatur lesen). Installiert nichts, ändert nichts.
 name: Erkundung Herstellerquellen
-# Von Hand starten (oder bei Änderung dieser Datei): Erkundungen für neue Herstellerquellen.
 on:
   push:
     paths: ['.github/workflows/erkundung.yml']
@@ -8,43 +8,118 @@ on:
 permissions:
   contents: read
 jobs:
-  erkunden:
+  hersteller:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-      - name: Lenovo-Chipsatzpaket 80VV entpacken
+      - name: Herstellerlisten abfragen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'
+          $ua = 'TreiberWaechter-Pruefdienst/1.0'
+          function Probe($name, $url, $max = 1500) {
+            Write-Host "===== $name`n$url"
+            Start-Sleep 1
+            try {
+              $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60 -UserAgent $ua
+              $t = if ($r.Content -is [byte[]]) { '(binaer)' } else { [string]$r.Content }
+              Write-Host "Status $($r.StatusCode) Typ $($r.Headers['Content-Type']) Laenge $($r.RawContentLength)"
+              Write-Host $t.Substring(0, [Math]::Min($max, $t.Length))
+              return $t
+            } catch { Write-Host "FEHLER: $($_.Exception.Message)" }
+          }
+          function Package($name, $url, $sha) {
+            Write-Host "===== PAKET $name`n$url"
+            try {
+              $d = "$env:RUNNER_TEMP\$name"; New-Item -ItemType Directory $d -Force | Out-Null
+              Invoke-WebRequest $url -OutFile "$d\p.bin" -UseBasicParsing -UserAgent $ua -TimeoutSec 300
+              $h = (Get-FileHash "$d\p.bin").Hash
+              Write-Host "Groesse $((Get-Item "$d\p.bin").Length) SHA256 $h stimmt=$([bool]($sha -and $sha -match $h))"
+              & 7z x "$d\p.bin" "-o$d\x" -y | Out-Null
+              $inf = @(Get-ChildItem "$d\x" -Recurse -Filter *.inf)
+              Write-Host "INF-Dateien: $($inf.Count); Dateien: $(@(Get-ChildItem "$d\x" -Recurse -File).Count)"
+              Get-ChildItem "$d\x" -Recurse -File | Select-Object -First 12 | ForEach-Object { Write-Host "  $($_.FullName.Substring($d.Length))" }
+              $inf | Select-Object -First 3 | ForEach-Object { Write-Host "  $($_.Name): $((Select-String -Path $_.FullName -Pattern '^\s*DriverVer' | Select-Object -First 1).Line)" }
+            } catch { Write-Host "FEHLER: $($_.Exception.Message)" }
+          }
+          $asus = $null
+          foreach ($m in 'TUF GAMING B550-PLUS','TUF-GAMING-B550-PLUS','GA402RJ','X515EA') {
+            $e = [uri]::EscapeDataString($m)
+            foreach ($b in 'https://www.asus.com/support/webapi/ProductV2/GetPDDrivers','https://rog.asus.com/support/webapi/product/GetPDDrivers') {
+              $t = Probe "ASUS $m" "$b`?website=global&model=$e&cpu=$e&osid=52" 300
+              try {
+                $files = @(($t | ConvertFrom-Json).Result.Obj | ForEach-Object { $_.Files })
+                Write-Host "Dateien: $($files.Count), mit sha256: $(@($files | Where-Object sha256).Count), mit HardwareInfoList: $(@($files | Where-Object HardwareInfoList).Count)"
+                $files | Select-Object -First 8 | ForEach-Object { Write-Host "  $($_.Title) | $($_.Version) | $($_.ReleaseDate) | $($_.HardwareInfoList | Select-Object -First 1 | ConvertTo-Json -Compress)" }
+                if (-not $asus) { $asus = $files | Where-Object { $_.sha256 -and $_.DownloadUrl.Global -and $_.Title -match 'LAN|Bluetooth|WiFi|WLAN' } | Select-Object -First 1 }
+              } catch { Write-Host 'kein JSON' }
+            }
+          }
+          if ($asus) { $asus | ConvertTo-Json -Depth 5 -Compress | Write-Host; Package 'asus' $asus.DownloadUrl.Global $asus.sha256 }
+          $t = Probe 'MSI B550' 'https://www.msi.com/api/v1/product/support/panel?product=MPG-B550-GAMING-PLUS&type=driver&os=Win11%2064' 2500
+          if ($t) {
+            $dl = @([regex]::Matches($t, '"download_url":"([^"]+)"') | ForEach-Object { $_.Groups[1].Value -replace '\\/','/' })
+            $sh = @([regex]::Matches($t, '"download_sha256":"([^"]*)"') | ForEach-Object { $_.Groups[1].Value })
+            Write-Host "MSI: $($dl.Count) Downloads, $(@($sh | Where-Object { $_ }).Count) mit Pruefsumme"
+            $dl | ForEach-Object { Write-Host "  $_" }
+            for ($i = 0; $i -lt $dl.Count; $i++) { if ($dl[$i] -match 'lan|audio') { Package 'msi' $dl[$i] $sh[$i]; break } }
+          }
+          $null = Probe 'MSI Notebook' 'https://www.msi.com/api/v1/product/support/panel?product=Katana-15-B13VX&type=driver&os=Win11%2064' 600
+          $t = Probe 'Gigabyte Produkte' 'https://www.gigabyte.com/iisApplicationNuxt/api/proxy/api/v1.0/Support/global/DownloadCenter/2/GetProducts' 500
+          $m = [regex]::Match([string]$t, '(?i)"(?:product)?id":\s*"?(\d+)')
+          if ($m.Success) { $null = Probe 'Gigabyte Produktdaten' "https://www.gigabyte.com/iisApplicationNuxt/api/proxy/api/v1.0/Consumer/global/GetProductTabDataAsync/Support/$($m.Groups[1].Value)" 2500 }
+          $t = Probe 'ASRock' 'https://www.asrock.com/mb/AMD/B550M%20Steel%20Legend/Download.html' 200
+          $a = @([regex]::Matches([string]$t, 'https?://download[^"'' ]*Drivers[^"'' ]*') | ForEach-Object Value | Select-Object -Unique)
+          Write-Host "ASRock: $($a.Count) Treiberlinks, SHA256-Angaben: $([regex]::Matches([string]$t, '\b[0-9A-Fa-f]{64}\b').Count)"; $a | Select-Object -First 6 | ForEach-Object { Write-Host "  $_" }
+          $null = Probe 'Acer' 'https://www.acer.com/us-en/support/drivers-and-manuals' 300
+          foreach ($c in @(@('Fujitsu','https://support.ts.fujitsu.com/GFSMS/globalflash/FJSVUMCatalogForSCCM.cab'),@('Panasonic','https://catalog-download.software.v2ork.panasonic.com/catalog/PanasonicClientUpdatesCatalog.cab'))) {
+            Write-Host "===== $($c[0])`n$($c[1])"
+            try {
+              $f = "$env:RUNNER_TEMP\$($c[0]).cab"; Invoke-WebRequest $c[1] -OutFile $f -UseBasicParsing -UserAgent $ua -TimeoutSec 120
+              $x = "$f-x"; New-Item -ItemType Directory $x -Force | Out-Null; expand.exe $f -F:* $x | Out-Null
+              $sig = Get-AuthenticodeSignature $f
+              Write-Host "Groesse $((Get-Item $f).Length) Signatur $($sig.Status) $($sig.SignerCertificate.Subject)"
+              Get-ChildItem $x -Recurse -File | Sort-Object Length -Descending | Select-Object -First 3 | ForEach-Object { Write-Host "  $($_.Name) $($_.Length)" }
+              $big = Get-ChildItem $x -Recurse -File -Filter *.xml | Sort-Object Length -Descending | Select-Object -First 1
+              if ($big) { $s = Get-Content $big.FullName -Raw; Write-Host "Pakete: $([regex]::Matches($s,'<(?:\w+:)?SoftwareDistributionPackage ').Count), OriginUri: $([regex]::Matches($s,'OriginUri').Count), VEN_: $([regex]::Matches($s,'(?i)VEN_').Count)"; [regex]::Matches($s,'OriginUri="([^"]+)"') | Select-Object -First 5 | ForEach-Object { Write-Host "  $($_.Groups[1].Value)" } }
+            } catch { Write-Host "FEHLER: $($_.Exception.Message)" }
+          }
+          Write-Host '===== Intel DSA'
+          try {
+            $f = "$env:RUNNER_TEMP\dsa.zip"
+            $r = Invoke-WebRequest 'https://dsadata.intel.com/data/en' -OutFile $f -PassThru -UseBasicParsing -UserAgent $ua -TimeoutSec 120
+            $r.Headers.GetEnumerator() | Where-Object Key -match 'DSA|Type|Length' | ForEach-Object { Write-Host "  $($_.Key): $($_.Value)" }
+            Expand-Archive $f "$env:RUNNER_TEMP\dsa" -Force
+            Get-ChildItem "$env:RUNNER_TEMP\dsa" -Recurse -File | ForEach-Object { Write-Host "  $($_.Name) $($_.Length)"; Write-Host (Get-Content $_.FullName -Raw).Substring(0, [Math]::Min(3000, $_.Length)) }
+          } catch { Write-Host "FEHLER: $($_.Exception.Message)" }
+  katalog:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Microsoft-Katalog nach Komponentenherstellern abfragen
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
-          $d = "$env:RUNNER_TEMP\lc"; New-Item -ItemType Directory $d -Force | Out-Null
-          $cat = (Invoke-WebRequest 'https://download.lenovo.com/catalog/80VV_Win10.xml' -UseBasicParsing).Content.TrimStart([char]0xFEFF)
-          $loc = ([regex]::Matches($cat, '<location>([^<]*czm703af[^<]*)</location>') | Select-Object -First 1).Groups[1].Value
-          Write-Host "Beschreibung: $loc"
-          $desc = (Invoke-WebRequest $loc -UseBasicParsing).Content.TrimStart([char]0xFEFF)
-          $name = [regex]::Match($desc, '(?s)<Installer>.*?<Name>([^<]+)</Name>').Groups[1].Value
-          $cmd = [regex]::Match($desc, '(?s)<ExtractCommand>([^<]*)</ExtractCommand>').Groups[1].Value
-          Write-Host "Datei: $name  Entpacken: $cmd"
-          $url = $loc.Substring(0, $loc.LastIndexOf('/') + 1) + $name
-          Invoke-WebRequest $url -OutFile "$d\$name" -UseBasicParsing
-          $x = "$d\x"
-          $o = Start-Process "$d\$name" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -PassThru
-          if (-not $o.WaitForExit(180000)) { Write-Host "AUSSEN: Zeitüberschreitung"; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-4) } | ForEach-Object { Write-Host "PROZESS: $($_.Name) $($_.Path)" } } else { Write-Host "AUSSEN: Code $($o.ExitCode)" }
-          $setup = Get-Item "$x\SetupChipset.exe"
-          Write-Host "INNEN-EXE: $((Get-AuthenticodeSignature $setup.FullName).Status) $((Get-FileHash $setup.FullName).Hash) / dpinst $((Get-FileHash "$x\dpinst.exe").Hash)"
-          $y = "$d\y"
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          $p = Start-Process $setup.FullName -ArgumentList "-s -extract `"$y`"" -PassThru
-          if (-not $p.WaitForExit(120000)) { Write-Host "INNEN: Zeitüberschreitung"; & taskkill /T /F /PID $p.Id | Out-Null } else { Write-Host "INNEN: Code $($p.ExitCode) nach $($sw.ElapsedMilliseconds) ms" }
-          $infs = Get-ChildItem $y -Recurse -Filter *.inf -ErrorAction SilentlyContinue
-          Write-Host "INNEN: $($infs.Count) INF-Dateien"
-          foreach ($id in 'DEV_5904','DEV_9D10','DEV_9D14','DEV_9D15','DEV_9D21','DEV_9D23','DEV_9D31','DEV_9D58') {
-            $hits = $infs | Select-String -Pattern "VEN_8086&$id" -SimpleMatch | Select-Object -First 2
-            foreach ($h in $hits) { $ver = (Select-String -Path $h.Path -Pattern '^DriverVer' | Select-Object -First 1).Line; Write-Host "$id -> $($h.Path.Substring($y.Length)): $($h.Line.Trim()) | $ver" }
-            if (-not $hits) { Write-Host "$id -> nichts" }
+          $terms = 'VEN_14E4','VID_0A5C','Broadcom driver','Broadcom Bluetooth','Broadcom Net','VEN_1814','Ralink Net','VEN_1D6A','Aquantia Net','Marvell Net','VEN_15B3','Mellanox Net','Killer Net','Qualcomm Net','Qualcomm Bluetooth','MediaTek Net','D-Link Net','Netgear Net','Belkin Net','TP-Link Net',
+            'Creative Media','Cirrus Logic Media','Conexant Media','Synaptics Media','Dolby Media','Dolby SoftwareComponent','ESS Media','VIA Media','C-Media Media','Analog Devices Media','Focusrite Media',
+            'Samsung NVMe','Samsung Printer','Western Digital SCSIAdapter','Micron','Kioxia','Solidigm','Kingston','Seagate','Intel RST SCSIAdapter','AMD RAID','Broadcom SCSIAdapter','LSI SCSIAdapter','Microchip SCSIAdapter','Adaptec','Marvell SCSIAdapter','ASMedia','VIA Labs USB','Texas Instruments USB','Renesas USB','Fresco Logic','JMicron','Genesys Logic','Alcor Micro',
+            'Dell Monitor','HP Monitor','Lenovo Monitor','ASUS Monitor','Acer Monitor','Samsung Monitor','LG Monitor','BenQ Monitor','Philips Monitor','AOC Monitor','EIZO Monitor','ViewSonic Monitor','NEC Monitor','Gigabyte Monitor','DisplayLink',
+            'HP Printer','Canon Printer','Epson Printer','Brother Printer','Lexmark Printer','Xerox Printer','Kyocera Printer','Ricoh Printer','OKI Printer','Zebra Printer','Dymo','Honeywell','Fujitsu Image','Canon Image','Epson Image',
+            'Logitech HIDClass','Razer HIDClass','Corsair HIDClass','SteelSeries','Roccat','Cherry','Trust','3Dconnexion','Wacom','Synaptics Mouse','ELAN Mouse','Thrustmaster','Fanatec','Elgato','AVerMedia','RealSense','Basler','Sony Camera','Sonix Camera',
+            'Goodix Biometric','Synaptics Biometric','ELAN Biometric','Kensington','NZXT','Infineon','Nuvoton','HID Global','Identiv','OMNIKEY SmartCardReader','Hauppauge','TechniSat','AVM','Supermicro','Biostar','Medion','Samsung System','Surface','Acer','ASUS System','MSI System','Gigabyte','Framework','Fujitsu','TUXEDO','Kontron','Advantech','Intel DPTF','Intel Dynamic Tuning','AMD PSP','Hyper-V'
+          foreach ($q in $terms) {
+            Start-Sleep -Milliseconds 700
+            try {
+              $h = (Invoke-WebRequest ('https://www.catalog.update.microsoft.com/Search.aspx?q=' + [uri]::EscapeDataString($q)) -UseBasicParsing -UserAgent 'TreiberWaechter-Pruefdienst/1.0' -TimeoutSec 60).Content
+              $rows = [regex]::Matches($h, '(?s)<tr[^>]*\bid="([0-9a-fA-F-]{36})_R\d+"[^>]*>(.*?)</tr>')
+              $new = 0; $drv = 0; $ex = @()
+              foreach ($r in $rows) {
+                $c = [regex]::Matches($r.Groups[2].Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object { ([regex]::Replace($_.Groups[1].Value,'<[^>]+>',' ') -replace '\s+',' ').Trim() }
+                if (($c -join '|') -notmatch 'Drivers') { continue }
+                $drv++
+                $d = $c | Where-Object { $_ -match '^\d+/\d+/\d{4}$' } | Select-Object -First 1
+                if ($d -and [datetime]::ParseExact($d,'M/d/yyyy',[cultureinfo]::InvariantCulture) -gt (Get-Date).AddYears(-2)) { $new++; if ($ex.Count -lt 2) { $ex += "$($c[1]) [$($c[2])] $d" } }
+              }
+              Write-Host "$q | Zeilen $($rows.Count) | Treiber $drv | juenger als 2 Jahre $new | $($ex -join ' ;; ')"
+            } catch { Write-Host "$q | FEHLER $($_.Exception.Message)" }
           }
-          $cat = Get-ChildItem $y -Recurse -Filter *.cat | Select-Object -First 1
-          if ($cat) { Write-Host "CAT: $($cat.Name) $((Get-AuthenticodeSignature $cat.FullName).SignerCertificate.Subject)" }
