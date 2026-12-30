@@ -1,4 +1,4 @@
-# Vorübergehend: sieht sich einzelne Pakete von ASUS, Intel und Fujitsu an (entpacken, Signatur lesen). Installiert nichts.
+# Vorübergehend: prüft, ob sich Pakete ohne Ausführen auspacken lassen. Installiert nichts, startet kein Paket.
 name: Erkundung Herstellerquellen
 on:
   push:
@@ -7,51 +7,51 @@ on:
 permissions:
   contents: read
 jobs:
-  pakete:
+  auspacken:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        teil: [asus, intel, katalog]
     steps:
-      - name: Pakete ansehen
+      - name: Ansehen
         shell: pwsh
+        env:
+          TEIL: ${{ matrix.teil }}
         run: |
-          $ErrorActionPreference = 'Continue'; $ProgressPreference = 'SilentlyContinue'
-          $ua = 'TreiberWaechter-Pruefdienst/1.0'; $n = 0
-          function Package($name, $url, $sha) {
-            Write-Host "===== PAKET $name`n$url"
-            try {
-              $script:n++; $d = "$env:RUNNER_TEMP\p$($script:n)"; New-Item -ItemType Directory "$d\x" -Force | Out-Null
-              $f = "$d\" + [IO.Path]::GetFileName(([uri]$url).AbsolutePath)
-              $r = Invoke-WebRequest $url -OutFile $f -PassThru -UseBasicParsing -UserAgent $ua -TimeoutSec 240 -MaximumRedirection 0
-              $h = (Get-FileHash $f).Hash; $s = Get-AuthenticodeSignature $f
-              Write-Host "Status $($r.StatusCode) Groesse $((Get-Item $f).Length) SHA256-stimmt=$([bool]($sha -and $sha -match $h)) SHA1 $((Get-FileHash $f -Algorithm SHA1).Hash) Signatur $($s.Status) $($s.SignerCertificate.Subject)"
-              & "$env:SystemRoot\System32\tar.exe" -xf $f -C "$d\x" 2>&1 | Select-Object -First 2 | ForEach-Object { Write-Host "  tar: $_" }
-              Write-Host "tar Code $LASTEXITCODE; Dateien $(@(Get-ChildItem "$d\x" -Recurse -File).Count)"
-              if (-not (Get-ChildItem "$d\x" -Recurse -File)) { & 7z x $f "-o$d\x" -y | Select-String 'Type|Error' | Select-Object -First 4 | ForEach-Object { Write-Host "  7z: $_" }; Write-Host "7z: Dateien $(@(Get-ChildItem "$d\x" -Recurse -File).Count)" }
-              if (Select-String -Path $f -Pattern 'Inno Setup' -SimpleMatch -Quiet) { Write-Host 'Enthaelt Kennung Inno Setup' }
-              Get-ChildItem "$d\x" -Recurse -File | Select-Object -First 10 | ForEach-Object { Write-Host "  $($_.FullName.Substring($d.Length)) $($_.Length)" }
-              $inf = @(Get-ChildItem "$d\x" -Recurse -Filter *.inf); Write-Host "INF: $($inf.Count)"
-              $inf | Select-Object -First 4 | ForEach-Object { Write-Host "  $($_.Name): $((Select-String -Path $_.FullName -Pattern '^\s*DriverVer' | Select-Object -First 1).Line)" }
-            } catch { Write-Host "FEHLER: $($_.Exception.Message)" }
+          $ProgressPreference = 'SilentlyContinue'; $ua = 'TreiberWaechter-Pruefdienst/1.0'; $t = $env:RUNNER_TEMP
+          Add-Type -TypeDefinition 'public static class S { public static System.Collections.Generic.List<int> Find(byte[] b, byte[] p, int max) { var r = new System.Collections.Generic.List<int>(); for (int i = 0; i <= b.Length - p.Length && r.Count < max; i++) { int j = 0; while (j < p.Length && b[i+j] == p[j]) j++; if (j == p.Length) r.Add(i); } return r; } }'
+          function Look($name, $url) {
+            Write-Host "===== $name $url"
+            $f = "$t\$name.exe"; Invoke-WebRequest $url -OutFile $f -UserAgent $ua
+            $b = [IO.File]::ReadAllBytes($f)
+            Write-Host "Groesse $($b.Length); 7z bei $([S]::Find($b, [byte[]](0x37,0x7A,0xBC,0xAF,0x27,0x1C), 5) -join ','); MSCF bei $([S]::Find($b, [byte[]](0x4D,0x53,0x43,0x46,0,0,0,0), 5) -join ','); PK bei $([S]::Find($b, [byte[]](0x50,0x4B,3,4), 3) -join ','); Inno-Daten bei $([S]::Find($b, [Text.Encoding]::ASCII.GetBytes('Inno Setup Setup Data'), 2) -join ','); idska32 $([S]::Find($b, [Text.Encoding]::ASCII.GetBytes('idska32'), 2) -join ','); zlb $([S]::Find($b, [byte[]](0x7A,0x6C,0x62,0x1A), 2) -join ',')"
+            & "$env:SystemRoot\System32\tar.exe" -tf $f 2>&1 | Select-Object -First 8 | ForEach-Object { Write-Host "  tar: $_" }
+            $i = 0
+            foreach ($o in [S]::Find($b, [byte[]](0x37,0x7A,0xBC,0xAF,0x27,0x1C,0x00), 4)) { $i++; $c = "$t\$name-$i.7z"; $s = [IO.File]::Create($c); $s.Write($b, $o, $b.Length - $o); $s.Close(); $l = @(& "$env:SystemRoot\System32\tar.exe" -tf $c 2>&1); Write-Host "  7z@$o : $($l.Count) Zeilen, INF $(@($l -match '\.inf$').Count): $(($l | Select-Object -First 6) -join ' ; ')" }
+            & 7z l $f | Select-String '^(Type|Offset|Comment|Tail Size|Path) ' | Select-Object -First 12 | ForEach-Object { Write-Host "  $_" }
+            Write-Host "  Version: $((Get-Item $f).VersionInfo | Select-Object FileDescription,ProductName,Comments,CompanyName | ConvertTo-Json -Compress)"
           }
-          foreach ($m in 'TUF GAMING B550-PLUS','GA402RJ','X515EA','UX3405MA') {
-            $e = [uri]::EscapeDataString($m)
-            $j = Invoke-RestMethod "https://www.asus.com/support/webapi/ProductV2/GetPDDrivers?website=global&model=$e&cpu=&osid=52" -UserAgent $ua
-            $files = @($j.Result.Obj | ForEach-Object { $_.Files } | Where-Object { $_.sha256 -and ($_.HardwareInfoList -or $m -match 'TUF') })
-            Write-Host "===== ASUS $m : $($files.Count) Dateien; Endungen: $(($files.DownloadUrl.Global | ForEach-Object { ($_ -split '\?')[0] -replace '.*\.','' } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ' ')"
-            $files | Select-Object -First 1 | ConvertTo-Json -Depth 5 -Compress | ForEach-Object { Write-Host $_.Substring(0,[Math]::Min(1800,$_.Length)) }
-            $files | Where-Object { $_.FileSize -match '^\d{1,2}(\.\d+)? MB' } | Select-Object -First 2 | ForEach-Object { $u = $_.DownloadUrl.Global; if ($u -like '/*') { $u = "https://dlcdnets.asus.com$u" }; Package "ASUS $m $($_.Title)" $u $_.sha256 }
+          if ($env:TEIL -eq 'asus') {
+            Look 'wlan-neu' 'https://dlcdnets.asus.com/pub/ASUS/GamingNB/Image/Driver/Networking/38520/WirelessLan_ROG_MediaTek_Z_V3.4.2.1046Sub1_38520_1.exe'
+            Look 'wlan-alt' 'https://dlcdnets.asus.com/pub/ASUS/GamingNB/Image/Driver/Networking/37434/WirelessLan_ROG_MediaTek_Z_V3.3.2.971Sub1_37434_1.exe'
+            Look 'intel-wlan' 'https://dlcdnets.asus.com/pub/ASUS/nb/Image/Driver/Networking/52034/WirelessLan_PIE_DCH_Intel_Z_V24.70.0.3_52034.exe'
+            $j = Invoke-RestMethod 'https://www.asus.com/support/webapi/ProductV2/GetPDDrivers?website=global&model=UX3405MA&cpu=&osid=52' -UserAgent $ua
+            $n = 0
+            $j.Result.Obj | ForEach-Object { $k = $_.Name; $_.Files | Where-Object { $_.HardwareInfoList -and $_.FileSize -match '^\d{1,2}(\.\d+)? MB' } | Select-Object -First 1 } | Select-Object -First 5 | ForEach-Object { $n++; Look "ux$n" "https://dlcdnets.asus.com$($_.DownloadUrl.Global)" }
           }
-          $z = "$env:RUNNER_TEMP\dsa.zip"; Invoke-WebRequest 'https://dsadata.intel.com/data/en' -OutFile $z -UserAgent $ua; Expand-Archive $z "$env:RUNNER_TEMP\dsa"
-          $c = Get-Content "$env:RUNNER_TEMP\dsa\software-configurations.json" -Raw | ConvertFrom-Json
-          Write-Host "===== Intel: $($c.Count) Eintraege"
-          $new = @($c | Where-Object { $_.DisplayReleaseDate -and [datetime]$_.DisplayReleaseDate -gt (Get-Date).AddYears(-2) } | Sort-Object { [datetime]$_.DisplayReleaseDate } -Descending)
-          foreach ($i in $new) { Write-Host "  $($i.Id) | $($i.Version) | $(([datetime]$i.DisplayReleaseDate).ToString('yyyy-MM-dd')) | $($i.Name) | $(($i.Components.Category | Select-Object -Unique) -join ',') | $(($i.Files.Url) -join ' ')" }
-          $new | Select-Object -First 2 | ForEach-Object { $t = $_ | ConvertTo-Json -Depth 8 -Compress; Write-Host $t.Substring(0,[Math]::Min(3500,$t.Length)) }
-          foreach ($i in ($new | Where-Object { $_.Files.Url -match 'zip|wifi|BT|bluetooth' } | Select-Object -First 4)) { foreach ($u in @($i.Files.Url) | Select-Object -First 2) { Package "Intel $($i.Name)" $u $null } }
-          $f = "$env:RUNNER_TEMP\fj.cab"; Invoke-WebRequest 'https://support.ts.fujitsu.com/GFSMS/globalflash/FJSVUMCatalogForSCCM.cab' -OutFile $f -UserAgent $ua
-          New-Item -ItemType Directory "$env:RUNNER_TEMP\fj1","$env:RUNNER_TEMP\fj2" | Out-Null; expand.exe $f -F:* "$env:RUNNER_TEMP\fj1" | Out-Null
-          Get-ChildItem "$env:RUNNER_TEMP\fj1" -File | ForEach-Object { Write-Host "Fujitsu $($_.Name) $($_.Length)"; if ($_.Extension -eq '.cab') { expand.exe $_.FullName -F:* "$env:RUNNER_TEMP\fj2" | Out-Null } else { Copy-Item $_.FullName "$env:RUNNER_TEMP\fj2" } }
-          $all = Get-ChildItem "$env:RUNNER_TEMP\fj2" -Recurse -File; Write-Host "Fujitsu: $($all.Count) Dateien"
-          $all | Where-Object Extension -match 'xml|cab' | Select-Object -First 1 | ForEach-Object { $t = Get-Content $_.FullName -Raw; Write-Host $t.Substring(0,[Math]::Min(1500,$t.Length)) }
-          $t = ($all | Where-Object Length -lt 20MB | Get-Content -Raw) -join "`n"
-          [regex]::Matches($t,'<(?:\w+:)?Title>([^<]+)<') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique | Select-Object -First 25 | ForEach-Object { Write-Host "  $_" }
+          if ($env:TEIL -eq 'intel') {
+            Look 'wifi' 'https://downloadmirror.intel.com/932855/WiFi-24.90.0-Driver64-Win10-Win11.exe'
+            Look 'npu' 'https://downloadmirror.intel.com/933079/npu_win_32.0.100.5600.exe'
+            Look 'gfx7' 'https://downloadmirror.intel.com/929187/gfx_win_101.2145.exe'
+          }
+          if ($env:TEIL -eq 'katalog') {
+            function Rows($q, $p) { $h = (Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$([uri]::EscapeDataString($q))&p=$p" -UserAgent $ua).Content; @([regex]::Matches($h, '(?s)<tr[^>]*\bid="([0-9a-fA-F-]{36})_R\d+"[^>]*>(.*?)</tr>') | ForEach-Object { $id = $_.Groups[1].Value; $c = @([regex]::Matches($_.Groups[2].Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object { ([regex]::Replace($_.Groups[1].Value,'<[^>]+>',' ') -replace '\s+',' ').Trim() }); "$($id.Substring(0,8)) $($c[1]) | $($c[4])" }) }
+            foreach ($q in 'DisplayLink','ASMedia','Dell Monitor','Epson Printer','Surface') { foreach ($p in 0,1,2) { $r = Rows $q $p; Write-Host "$q Seite $p : $($r.Count) Zeilen"; $r | Select-Object -First 1 -Last 2 | ForEach-Object { Write-Host "   $_" }; if ($p -eq 0) { $r | ForEach-Object { ($_ -split '\| ')[1] } | Select-Object -Unique | Select-Object -First 8 | Join-String -Separator ', ' | ForEach-Object { Write-Host "   Daten: $_" } } } }
+            foreach ($u in 'https://aka.ms/VulnerableDriverBlockList') {
+              $r = Invoke-WebRequest $u -OutFile "$t\b.zip" -PassThru -UserAgent $ua; Write-Host "$u -> $($r.BaseResponse.RequestMessage.RequestUri) $((Get-Item "$t\b.zip").Length)"
+              Expand-Archive "$t\b.zip" "$t\b" -Force; Get-ChildItem "$t\b" -Recurse -File | ForEach-Object { Write-Host "  $($_.FullName.Substring($t.Length)) $($_.Length)" }
+              $x = Get-ChildItem "$t\b" -Recurse -Filter *.xml | Sort-Object Length -Descending | Select-Object -First 1; if ($x) { $s = Get-Content $x.FullName -Raw; Write-Host $s.Substring(0,1500); [regex]::Matches($s,'<(Deny|FileAttrib|DeniedSigner|Signer|FileAttribRef)\b') | Group-Object { $_.Groups[1].Value } | ForEach-Object { Write-Host "  $($_.Name): $($_.Count)" }; [regex]::Matches($s,'<(Deny|FileAttrib) [^>]*(FileName|Hash)=[^>]*>') | Select-Object -First 6 | ForEach-Object { Write-Host "  $($_.Value)" }; [regex]::Matches($s,'<Deny [^>]*FileName=[^>]*>') | Select-Object -First 4 | ForEach-Object { Write-Host "  $($_.Value)" } }
+            }
+          }
