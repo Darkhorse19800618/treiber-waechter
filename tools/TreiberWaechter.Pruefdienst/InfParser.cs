@@ -81,6 +81,30 @@ internal static class InfParser
             Resolve(version.GetValueOrDefault("Class")));
     }
 
+    /// <summary>
+    /// Kleinste Windows-Build-Nummer laut Herstellerabschnitt, z. B. 22000 bei „NTamd64.10.0.1..22000“; null, wenn die INF
+    /// nur für Windows Server gedacht ist (Produkttyp 2 oder 3). Aufbau: NTamd64.Major.Minor.Produkttyp.Suite.Build.
+    /// </summary>
+    public static int? MinOsBuild(string text)
+    {
+        if (!ReadSections(text).TryGetValue("Manufacturer", out var lines)) return null;
+        int? min = null;
+        foreach (var line in lines)
+        {
+            var fields = SplitFields(line[(line.IndexOf('=') + 1)..]);
+            foreach (var deco in fields.Count > 1 ? fields.Skip(1) : [""])
+            {
+                if (deco.Length > 0 && !deco.StartsWith("NTamd64", StringComparison.OrdinalIgnoreCase) && !deco.Equals("NT", StringComparison.OrdinalIgnoreCase) &&
+                    !deco.StartsWith("NT.", StringComparison.OrdinalIgnoreCase)) continue;
+                var parts = deco.Split('.');
+                if (parts.Length > 3 && parts[3] is ("2" or "3")) continue;
+                var build = parts.Length > 5 && int.TryParse(parts[5], out var b) ? b : 0;
+                min = Math.Min(min ?? int.MaxValue, build);
+            }
+        }
+        return min is { } m ? Math.Max(m, 19045) : null;
+    }
+
     public static string ReadFile(string path)
     {
         var bytes = File.ReadAllBytes(path);

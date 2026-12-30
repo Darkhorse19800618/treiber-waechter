@@ -97,7 +97,7 @@ public sealed class WmiDeviceInventory : IDeviceInventory
     }
 }
 
-/// <summary>Hersteller und Modell des PCs (für die Treiberkataloge von Lenovo, Dell und HP).</summary>
+/// <summary>Hersteller und Modell des PCs (für die Treiberkataloge von Lenovo, Dell, HP und ASUS).</summary>
 public sealed record SystemModel(string? Manufacturer, string? Model, string? ProductName, string? ProductVersion, string? Sku, string? BaseBoard)
 {
     public static SystemModel Read()

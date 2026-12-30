@@ -1,57 +1,50 @@
-# Vorübergehend: prüft, ob sich Pakete ohne Ausführen auspacken lassen. Installiert nichts, startet kein Paket.
+# Probelauf für neue Herstellerquellen auf einem Windows-Rechner von GitHub: liest die echten Listen, lädt und prüft
+# Pakete, installiert und veröffentlicht nichts. Signiert wird mit einem Wegwerfschlüssel, nicht mit dem echten.
 name: Erkundung Herstellerquellen
 on:
   push:
+    branches-ignore: [main]
     paths: ['.github/workflows/erkundung.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  auspacken:
+  asus:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - shell: pwsh
+        run: dotnet run --project tools/TreiberWaechter.Erkundung -c Release -- "$env:RUNNER_TEMP\erkundung"
+  liste:
+    runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        teil: [asus, intel, katalog]
+        teil: [0, 1, 2, 3, 4, 5]
     steps:
-      - name: Ansehen
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Neue Suchen probeweise ausführen
         shell: pwsh
         env:
-          TEIL: ${{ matrix.teil }}
+          TW_ZEITBUDGET_MINUTEN: 15
         run: |
-          $ProgressPreference = 'SilentlyContinue'; $ua = 'TreiberWaechter-Pruefdienst/1.0'; $t = $env:RUNNER_TEMP
-          Add-Type -TypeDefinition 'public static class S { public static System.Collections.Generic.List<int> Find(byte[] b, byte[] p, int max) { var r = new System.Collections.Generic.List<int>(); for (int i = 0; i <= b.Length - p.Length && r.Count < max; i++) { int j = 0; while (j < p.Length && b[i+j] == p[j]) j++; if (j == p.Length) r.Add(i); } return r; } }'
-          function Look($name, $url) {
-            Write-Host "===== $name $url"
-            $f = "$t\$name.exe"; Invoke-WebRequest $url -OutFile $f -UserAgent $ua
-            $b = [IO.File]::ReadAllBytes($f)
-            Write-Host "Groesse $($b.Length); 7z bei $([S]::Find($b, [byte[]](0x37,0x7A,0xBC,0xAF,0x27,0x1C), 5) -join ','); MSCF bei $([S]::Find($b, [byte[]](0x4D,0x53,0x43,0x46,0,0,0,0), 5) -join ','); PK bei $([S]::Find($b, [byte[]](0x50,0x4B,3,4), 3) -join ','); Inno-Daten bei $([S]::Find($b, [Text.Encoding]::ASCII.GetBytes('Inno Setup Setup Data'), 2) -join ','); idska32 $([S]::Find($b, [Text.Encoding]::ASCII.GetBytes('idska32'), 2) -join ','); zlb $([S]::Find($b, [byte[]](0x7A,0x6C,0x62,0x1A), 2) -join ',')"
-            & "$env:SystemRoot\System32\tar.exe" -tf $f 2>&1 | Select-Object -First 8 | ForEach-Object { Write-Host "  tar: $_" }
-            $i = 0
-            foreach ($o in [S]::Find($b, [byte[]](0x37,0x7A,0xBC,0xAF,0x27,0x1C,0x00), 4)) { $i++; $c = "$t\$name-$i.7z"; $s = [IO.File]::Create($c); $s.Write($b, $o, $b.Length - $o); $s.Close(); $l = @(& "$env:SystemRoot\System32\tar.exe" -tf $c 2>&1); Write-Host "  7z@$o : $($l.Count) Zeilen, INF $(@($l -match '\.inf$').Count): $(($l | Select-Object -First 6) -join ' ; ')" }
-            & 7z l $f | Select-String '^(Type|Offset|Comment|Tail Size|Path) ' | Select-Object -First 12 | ForEach-Object { Write-Host "  $_" }
-            Write-Host "  Version: $((Get-Item $f).VersionInfo | Select-Object FileDescription,ProductName,Comments,CompanyName | ConvertTo-Json -Compress)"
-          }
-          if ($env:TEIL -eq 'asus') {
-            Look 'wlan-neu' 'https://dlcdnets.asus.com/pub/ASUS/GamingNB/Image/Driver/Networking/38520/WirelessLan_ROG_MediaTek_Z_V3.4.2.1046Sub1_38520_1.exe'
-            Look 'wlan-alt' 'https://dlcdnets.asus.com/pub/ASUS/GamingNB/Image/Driver/Networking/37434/WirelessLan_ROG_MediaTek_Z_V3.3.2.971Sub1_37434_1.exe'
-            Look 'intel-wlan' 'https://dlcdnets.asus.com/pub/ASUS/nb/Image/Driver/Networking/52034/WirelessLan_PIE_DCH_Intel_Z_V24.70.0.3_52034.exe'
-            $j = Invoke-RestMethod 'https://www.asus.com/support/webapi/ProductV2/GetPDDrivers?website=global&model=UX3405MA&cpu=&osid=52' -UserAgent $ua
-            $n = 0
-            $j.Result.Obj | ForEach-Object { $k = $_.Name; $_.Files | Where-Object { $_.HardwareInfoList -and $_.FileSize -match '^\d{1,2}(\.\d+)? MB' } | Select-Object -First 1 } | Select-Object -First 5 | ForEach-Object { $n++; Look "ux$n" "https://dlcdnets.asus.com$($_.DownloadUrl.Global)" }
-          }
-          if ($env:TEIL -eq 'intel') {
-            Look 'wifi' 'https://downloadmirror.intel.com/932855/WiFi-24.90.0-Driver64-Win10-Win11.exe'
-            Look 'npu' 'https://downloadmirror.intel.com/933079/npu_win_32.0.100.5600.exe'
-            Look 'gfx7' 'https://downloadmirror.intel.com/929187/gfx_win_101.2145.exe'
-          }
-          if ($env:TEIL -eq 'katalog') {
-            function Rows($q, $p) { $h = (Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$([uri]::EscapeDataString($q))&p=$p" -UserAgent $ua).Content; @([regex]::Matches($h, '(?s)<tr[^>]*\bid="([0-9a-fA-F-]{36})_R\d+"[^>]*>(.*?)</tr>') | ForEach-Object { $id = $_.Groups[1].Value; $c = @([regex]::Matches($_.Groups[2].Value, '(?s)<td[^>]*>(.*?)</td>') | ForEach-Object { ([regex]::Replace($_.Groups[1].Value,'<[^>]+>',' ') -replace '\s+',' ').Trim() }); "$($id.Substring(0,8)) $($c[1]) | $($c[4])" }) }
-            foreach ($q in 'DisplayLink','ASMedia','Dell Monitor','Epson Printer','Surface') { foreach ($p in 0,1,2) { $r = Rows $q $p; Write-Host "$q Seite $p : $($r.Count) Zeilen"; $r | Select-Object -First 1 -Last 2 | ForEach-Object { Write-Host "   $_" }; if ($p -eq 0) { $r | ForEach-Object { ($_ -split '\| ')[1] } | Select-Object -Unique | Select-Object -First 8 | Join-String -Separator ', ' | ForEach-Object { Write-Host "   Daten: $_" } } } }
-            foreach ($u in 'https://aka.ms/VulnerableDriverBlockList') {
-              $r = Invoke-WebRequest $u -OutFile "$t\b.zip" -PassThru -UserAgent $ua; Write-Host "$u -> $($r.BaseResponse.RequestMessage.RequestUri) $((Get-Item "$t\b.zip").Length)"
-              Expand-Archive "$t\b.zip" "$t\b" -Force; Get-ChildItem "$t\b" -Recurse -File | ForEach-Object { Write-Host "  $($_.FullName.Substring($t.Length)) $($_.Length)" }
-              $x = Get-ChildItem "$t\b" -Recurse -Filter *.xml | Sort-Object Length -Descending | Select-Object -First 1; if ($x) { $s = Get-Content $x.FullName -Raw; Write-Host $s.Substring(0,1500); [regex]::Matches($s,'<(Deny|FileAttrib|DeniedSigner|Signer|FileAttribRef)\b') | Group-Object { $_.Groups[1].Value } | ForEach-Object { Write-Host "  $($_.Name): $($_.Count)" }; [regex]::Matches($s,'<(Deny|FileAttrib) [^>]*(FileName|Hash)=[^>]*>') | Select-Object -First 6 | ForEach-Object { Write-Host "  $($_.Value)" }; [regex]::Matches($s,'<Deny [^>]*FileName=[^>]*>') | Select-Object -First 4 | ForEach-Object { Write-Host "  $($_.Value)" } }
-            }
-          }
+          $k = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve]::CreateFromFriendlyName('nistP256'))
+          $env:TW_SIGNING_KEY = $k.ExportPkcs8PrivateKeyPem()
+          $alle = @(Get-Content pruefdienst/suchbegriffe.json -Raw | ConvertFrom-Json | Where-Object byName)
+          $teil = @(for ($i = ${{ matrix.teil }}; $i -lt $alle.Count; $i += 6) { $alle[$i] })
+          New-Item -ItemType Directory probe | Out-Null
+          ConvertTo-Json $teil | Set-Content probe/suchbegriffe.json
+          dotnet run --project tools/TreiberWaechter.Pruefdienst -c Release -- probe/suchbegriffe.json ausgabe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-${{ matrix.teil }}
+          path: ausgabe/treiberliste.json
+          retention-days: 3

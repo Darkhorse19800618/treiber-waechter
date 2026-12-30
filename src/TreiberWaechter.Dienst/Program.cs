@@ -33,7 +33,7 @@ builder.Services.AddSingleton(sp =>
     void Log(string m) => logger.LogInformation("{Message}", m);
     return new UpdateEngine(
         new WmiDeviceInventory(),
-        [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, AppPaths.Vendor, Log), new LenovoModelSource(Path.Combine(AppPaths.Vendor, "Lenovo"), Log), new DellModelSource(Path.Combine(AppPaths.Vendor, "Dell"), Log), new HpModelSource(Path.Combine(AppPaths.Vendor, "HP"), Log), new WindowsUpdateDriverSource(Log)],
+        [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, AppPaths.Vendor, Log), new LenovoModelSource(Path.Combine(AppPaths.Vendor, "Lenovo"), Log), new DellModelSource(Path.Combine(AppPaths.Vendor, "Dell"), Log), new HpModelSource(Path.Combine(AppPaths.Vendor, "HP"), Log), new AsusModelSource(Path.Combine(AppPaths.Vendor, "ASUS"), Log), new WindowsUpdateDriverSource(Log)],
         new DriverBackup(AppPaths.Backups, Log),
         sp.GetRequiredService<WindowsSystemConditions>(),
         new JsonFileStore<Settings>(AppPaths.Settings, () => new Settings()),

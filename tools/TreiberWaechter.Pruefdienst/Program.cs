@@ -67,17 +67,23 @@ var now = DateTime.UtcNow;
 var entries = new List<CatalogEntry>();
 var report = new List<string> { "| Suche | Ergebnis |", "|---|---|" };
 var failures = 0;
+var maxAge = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+// Ohne Microsofts Sperrliste (N02) wird keine Liste erstellt; dann gilt die vorige weiter.
+var blocklist = DriverBlocklist.Parse(DriverBlocklist.Download());
+Console.WriteLine($"Microsoft-Sperrliste: {blocklist.HashCount} Prüfsummen, {blocklist.NameCount} Dateinamen.");
 var downloaded = 0;
 
 foreach (var term in queries)
 {
     try
     {
-        var hits = (await SearchWithRetryAsync(term.Query))
+        var hits = HitFilter.Newest(await SearchWithRetryAsync(term), term.ByName)
+            // Firmware gehört nicht zum Programm (Lastenheft, Abgrenzung).
+            .Where(h => !h.Title.Contains("Firmware", StringComparison.OrdinalIgnoreCase))
             .Where(h => h.Classification.Contains("Driver", StringComparison.OrdinalIgnoreCase))
             .Where(h => h.Products.Contains("Windows 11", StringComparison.OrdinalIgnoreCase) || h.Products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase))
             .Where(h => !h.Title.Contains("ARM64", StringComparison.OrdinalIgnoreCase))
-            .Where(h => h.LastUpdated is null || h.LastUpdated > now.AddYears(-2))
+            .Where(h => h.LastUpdated is null || h.LastUpdated > now.AddYears(-term.MaxAgeYears))
             .OrderByDescending(h => h.LastUpdated)
             .Take(term.MaxResults)
             .ToList();
@@ -87,6 +93,7 @@ foreach (var term in queries)
         {
             if (checkedThisRun.TryGetValue(hit.UpdateId, out var done))
             {
+                foreach (var e in done) maxAge[e.Id] = Math.Max(maxAge.GetValueOrDefault(e.Id), term.MaxAgeYears);
                 added += done.Count;
                 continue;
             }
@@ -108,6 +115,7 @@ foreach (var term in queries)
                 downloaded++;
                 if (found.Count == 0) stillEmpty.Add(hit.UpdateId);
             }
+            foreach (var e in found) maxAge[e.Id] = Math.Max(maxAge.GetValueOrDefault(e.Id), term.MaxAgeYears);
             checkedThisRun[hit.UpdateId] = found;
             entries.AddRange(found);
             added += found.Count;
@@ -152,7 +160,7 @@ foreach (var (url, driver) in nvidiaPackages)
         var found = previous?.Entries.Where(e => e.Id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
         if (found.Count == 0)
         {
-            found = await CheckNvidiaAsync(url, driver, prefix);
+            found = await CheckVendorArchiveAsync(url, "NVIDIA", $"NVIDIA {driver.Name} {driver.Version}", driver.ReleaseUtc, "7z-exe", ["Display.Driver", "HDAudio"], prefix);
             downloaded++;
         }
         entries.AddRange(found);
@@ -165,9 +173,32 @@ foreach (var (url, driver) in nvidiaPackages)
     }
 }
 
+// Intel direkt: das zip mit allen Treibern für Intel-Netzwerkkarten (Grafik, WLAN und Bluetooth liefert Intel nur in
+// Installationsprogrammen, die Windows nicht entpacken kann; diese Treiber kommen aus dem Microsoft-Katalog).
+try
+{
+    foreach (var package in await new IntelClient(http).NetworkPackagesAsync(CancellationToken.None))
+    {
+        var prefix = $"intel-{package.Sha1[..12].ToLowerInvariant()}-";
+        var found = previous?.Entries.Where(e => e.Id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
+        if (found.Count == 0)
+        {
+            found = await CheckVendorArchiveAsync(package.Url, "Intel", $"{package.Name} {package.Version}", package.ReleaseUtc, "zip", [], prefix);
+            downloaded++;
+        }
+        entries.AddRange(found);
+        report.Add($"| {package.Name} {package.Version} | {found.Count} geprüfte Treiber |");
+    }
+}
+catch (Exception ex)
+{
+    report.Add($"| Intel | Fehler: {ex.Message} |");
+    Console.Error.WriteLine($"Intel: {ex}");
+}
+
 // Auch übernommene Einträge aus älteren Listen ohne diese Regel bereinigen.
-entries = entries.Select(e => e with { HardwareIds = OnlyMatchingSubsystems(e.HardwareIds) }).Where(e => e.HardwareIds.Count > 0).ToList();
-entries = entries.GroupBy(e => (e.Sha256, e.InfPath.ToLowerInvariant())).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-2)).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
+entries = entries.Select(e => e with { HardwareIds = OnlyMatchingSubsystems(e.HardwareIds).Where(h => !h.StartsWith("UEFI\\", StringComparison.OrdinalIgnoreCase)).ToList() }).Where(e => e.HardwareIds.Count > 0).ToList();
+entries = entries.GroupBy(e => (e.Sha256, e.InfPath.ToLowerInvariant())).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-maxAge.GetValueOrDefault(e.Id, 2))).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
 
 var catalog = new DriverCatalog
 {
@@ -246,13 +277,18 @@ async Task CheckCabAsync(string url, string dir, CatalogHit hit, SearchTerm term
         if (inf.HardwareIds.Count == 0 || inf.DriverDate is null || DriverVersion.Parse(inf.DriverVersion) is null) continue;
         // Erweiterungs- und Software-INFs ersetzen nicht den Gerätetreiber; die Version des Geräts ändert sich
         // dadurch nicht, und das Programm würde sie immer wieder anbieten.
-        if (inf.Class is { } cls && (cls.Equals("Extension", StringComparison.OrdinalIgnoreCase) || cls.Equals("SoftwareComponent", StringComparison.OrdinalIgnoreCase)))
+        if (inf.Class is { } cls && (cls.Equals("Extension", StringComparison.OrdinalIgnoreCase) || cls.Equals("SoftwareComponent", StringComparison.OrdinalIgnoreCase) || cls.Equals("Firmware", StringComparison.OrdinalIgnoreCase)))
             continue;
         var cat = inf.CatalogFile is null ? null : Path.Combine(Path.GetDirectoryName(infPath)!, inf.CatalogFile);
         // Nur von Microsoft geprüfte Treiber (WHQL-Signatur) kommen auf die Liste.
         if (cat is null || !File.Exists(cat) || !IsWhqlSigned(cat))
         {
             Console.WriteLine($"Verworfen (keine gültige WHQL-Signatur): {hit.Title} / {Path.GetFileName(infPath)}");
+            continue;
+        }
+        if (Blocked(infPath) is { } reason)
+        {
+            Console.WriteLine($"Verworfen (Sperrliste): {hit.Title}: {reason}");
             continue;
         }
         // Allgemeine Chip-IDs aus Paketen streichen, die für bestimmte Baugruppen angepasst sind (z. B. Dell-Soundtreiber).
@@ -279,15 +315,15 @@ async Task CheckCabAsync(string url, string dir, CatalogHit hit, SearchTerm term
     }
 }
 
-// NVIDIA-Pakete sind 7-Zip-Archive mit Startprogramm. Entpackt wird mit dem tar.exe von Windows, genau wie später
+// NVIDIA-Pakete sind 7-Zip-Archive mit Startprogramm, Intel liefert Netzwerktreiber als zip. Entpackt wird mit dem tar.exe von Windows, genau wie später
 // auf den PCs; es wird nichts aus dem Paket ausgeführt.
-async Task<List<CatalogEntry>> CheckNvidiaAsync(string url, NvidiaDriver driver, string idPrefix)
+async Task<List<CatalogEntry>> CheckVendorArchiveAsync(string url, string vendor, string title, DateTime? released, string packageType, string[] folders, string idPrefix)
 {
     var result = new List<CatalogEntry>();
     var dir = Directory.CreateDirectory(Path.Combine(work, Guid.NewGuid().ToString("N")[..8])).FullName;
     try
     {
-        var exe = Path.Combine(dir, "paket.exe");
+        var exe = Path.Combine(dir, "paket.bin");
         await using (var file = File.Create(exe))
         await using (var body = await http.GetStreamAsync(url))
             await body.CopyToAsync(file);
@@ -297,39 +333,47 @@ async Task<List<CatalogEntry>> CheckNvidiaAsync(string url, NvidiaDriver driver,
         var size = new FileInfo(exe).Length;
         var extracted = Directory.CreateDirectory(Path.Combine(dir, "x")).FullName;
         var tar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
-        foreach (var folder in new[] { "Display.Driver", "HDAudio" })
+        foreach (var folder in folders.Length > 0 ? folders : [""])
         {
-            var (exit, text) = Run(tar, $"-xf \"{exe}\" -C \"{extracted}\" {folder}");
+            var (exit, text) = Run(tar, $"-xf \"{exe}\" -C \"{extracted}\" {folder}".TrimEnd());
             if (exit != 0) Console.WriteLine($"  tar {folder}: Code {exit} {text.Trim()}");
         }
         foreach (var infPath in Directory.EnumerateFiles(extracted, "*.inf", SearchOption.AllDirectories))
         {
-            var inf = InfParser.Parse(InfParser.ReadFile(infPath));
+            var infText = InfParser.ReadFile(infPath);
+            var inf = InfParser.Parse(infText);
+            // Reine Server-Treiber überspringen; Intel legt sie mit ins selbe Paket.
+            if (InfParser.MinOsBuild(infText) is not { } minBuild) continue;
             if (inf.HardwareIds.Count == 0 || inf.DriverDate is null || DriverVersion.Parse(inf.DriverVersion) is null) continue;
             var cat = inf.CatalogFile is null ? null : Directory.EnumerateFiles(Path.GetDirectoryName(infPath)!)
                 .FirstOrDefault(f => string.Equals(Path.GetFileName(f), inf.CatalogFile, StringComparison.OrdinalIgnoreCase));
             if (cat is null || !IsWhqlSigned(cat))
             {
-                Console.WriteLine($"Verworfen (keine gültige WHQL-Signatur): NVIDIA {driver.Version} / {Path.GetFileName(infPath)}");
+                Console.WriteLine($"Verworfen (keine gültige WHQL-Signatur): {title} / {Path.GetFileName(infPath)}");
+                continue;
+            }
+            if (Blocked(infPath) is { } reason)
+            {
+                Console.WriteLine($"Verworfen (Sperrliste): {title}: {reason}");
                 continue;
             }
             var hardwareIds = OnlyMatchingSubsystems(inf.HardwareIds);
             if (hardwareIds.Count == 0) continue;
             result.Add(new CatalogEntry
             {
-                Id = idPrefix + Path.GetFileNameWithoutExtension(infPath).ToLowerInvariant(),
-                Vendor = "NVIDIA",
-                Title = $"NVIDIA {driver.Name} {driver.Version}",
+                Id = idPrefix + (folders.Length > 0 ? Path.GetFileNameWithoutExtension(infPath) : Path.GetRelativePath(extracted, infPath).Replace('\\', '-').Replace('/', '-')).ToLowerInvariant(),
+                Vendor = vendor,
+                Title = title,
                 HardwareIds = hardwareIds,
                 DriverVersion = inf.DriverVersion!,
                 DriverDate = inf.DriverDate.Value,
-                PublishedUtc = driver.ReleaseUtc ?? now,
+                PublishedUtc = released ?? now,
                 Url = url,
                 Sha256 = sha,
                 Size = size,
-                PackageType = "7z-exe",
+                PackageType = packageType,
                 InfPath = Path.GetRelativePath(extracted, infPath).Replace('\\', '/'),
-                MinOsBuild = 19045,
+                MinOsBuild = minBuild,
             });
         }
     }
@@ -340,15 +384,30 @@ async Task<List<CatalogEntry>> CheckNvidiaAsync(string url, NvidiaDriver driver,
     return result;
 }
 
-async Task<List<CatalogHit>> SearchWithRetryAsync(string query)
+string? Blocked(string infPath) =>
+    Directory.EnumerateFiles(Path.GetDirectoryName(infPath)!, "*.sys", SearchOption.AllDirectories).Select(blocklist.CheckFile).FirstOrDefault(r => r is not null);
+
+async Task<List<CatalogHit>> SearchWithRetryAsync(SearchTerm term)
+{
+    var all = new List<CatalogHit>();
+    for (var page = 0; page < Math.Max(1, term.Pages); page++)
+    {
+        var hits = await SearchPageAsync(term.Query, page);
+        all.AddRange(hits.Where(h => all.All(a => a.UpdateId != h.UpdateId)));
+        if (hits.Count < 25) break;
+    }
+    return all;
+}
+
+async Task<List<CatalogHit>> SearchPageAsync(string query, int page)
 {
     // Den Katalog nicht mit Anfragen überhäufen; bei einem Fehler einmal nach kurzer Pause wiederholen.
     await Task.Delay(500);
-    try { return await client.SearchAsync(query, CancellationToken.None); }
+    try { return await client.SearchAsync(query, CancellationToken.None, page); }
     catch (HttpRequestException)
     {
         await Task.Delay(TimeSpan.FromSeconds(10));
-        return await client.SearchAsync(query, CancellationToken.None);
+        return await client.SearchAsync(query, CancellationToken.None, page);
     }
 }
 
@@ -387,4 +446,7 @@ static (int, string) Run(string file, string arguments)
     return (p.ExitCode, output);
 }
 
-internal sealed record SearchTerm(string Query, string? Vendor = null, int MaxResults = 3);
+/// <param name="MaxAgeYears">So alt darf ein Treiber höchstens sein. Höher bei Herstellern, die selten neue Treiber liefern.</param>
+/// <param name="Pages">Wie viele Ergebnisseiten (je 25 Zeilen, neueste zuerst) gelesen werden.</param>
+/// <param name="ByName">Suche nach Hersteller statt Gerätekennung: je Treibername nur die neuesten Pakete, ohne Firmware und Zusatzsoftware.</param>
+internal sealed record SearchTerm(string Query, string? Vendor = null, int MaxResults = 3, int MaxAgeYears = 2, int Pages = 1, bool ByName = false);

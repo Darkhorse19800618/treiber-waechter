@@ -1,76 +1,35 @@
-// Vorübergehend: prüft die Katalog-Leser von Lenovo, Dell und HP gegen die echten Dateien (läuft im Ablauf "Erkundung").
-using System.Diagnostics;
+// Prüft die Katalog-Leser gegen die echten Quellen der Hersteller (Ablauf "Erkundung"). Installiert nichts.
+// Aufruf: TreiberWaechter.Erkundung <Arbeitsordner>
 using TreiberWaechter.Core;
+using TreiberWaechter.Windows;
 
-var http = new HttpClient();
-var temp = Directory.CreateTempSubdirectory().FullName;
+var temp = Directory.CreateDirectory(args[0]).FullName;
+using var http = new HttpClient();
+http.DefaultRequestHeaders.UserAgent.ParseAdd("TreiberWaechter/0.7");
+var failures = 0;
 
-string Expand(string cab)
+var blocklist = DriverBlocklist.Parse(DriverBlocklist.Download());
+Console.WriteLine($"Sperrliste: {blocklist.HashCount} Prüfsummen, {blocklist.NameCount} Dateinamen");
+
+foreach (var (board, model) in new[] { ("X515EA", ""), ("", "ROG Zephyrus G14 GA402RJ_GA402RJ"), ("UX3405MA", "") })
 {
-    var dir = Path.Combine(temp, Path.GetFileNameWithoutExtension(cab) + "-x");
-    Directory.CreateDirectory(dir);
-    Process.Start(Path.Combine(Environment.SystemDirectory, "expand.exe"), $"\"{cab}\" -F:* \"{dir}\"")!.WaitForExit();
-    return Directory.EnumerateFiles(dir).First();
-}
-
-// Lenovo 80VV (MIIX 720, pc-02)
-foreach (var url in LenovoCatalog.CatalogUrls("80VV", 19045))
-{
-    using var resp = await http.GetAsync(url);
-    Console.WriteLine($"Lenovo 80VV {url}: {(int)resp.StatusCode}");
-    if (!resp.IsSuccessStatusCode) continue;
-    var its = LenovoCatalog.ParseCatalog((await resp.Content.ReadAsStringAsync()).TrimStart('\uFEFF'));
-    Console.WriteLine($"  {its.Count} Pakete");
-    foreach (var item in its)
+    var name = AsusCatalog.ModelNames(board, model).First();
+    var packages = AsusCatalog.Parse(await http.GetStringAsync(AsusCatalog.CatalogUrl(name, 26100)));
+    Console.WriteLine($"ASUS {name}: {packages.Count} Treiber in {packages.Select(p => p.Url).Distinct().Count()} Paketen");
+    if (packages.Count == 0) { failures++; continue; }
+    using var source = new AsusModelSource(Path.Combine(temp, "ASUS"), Console.WriteLine);
+    foreach (var package in packages.OrderByDescending(p => p.ReleaseDate).DistinctBy(p => p.Url).Take(5))
     {
-        using var r = await http.GetAsync(item.Location);
-        if (!r.IsSuccessStatusCode) { Console.WriteLine($"  ({(int)r.StatusCode}) {item.Location}"); continue; }
-        var bytes = await r.Content.ReadAsByteArrayAsync();
-        var p = LenovoCatalog.ParseDescriptor(System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), item.Location);
-        Console.WriteLine(p is null ? $"  (kein Treiber) {item.Location}" : $"  {p.Id} {p.Title} | {p.DriverVersion} | {p.ReleaseDate:yyyy-MM-dd} | {string.Join(" ", p.HardwareIds.Take(3))} | entpackbar={p.ExtractArguments is not null}");
+        var dir = Path.Combine(temp, "x");
+        var problem = await source.FetchAsync(package, dir, CancellationToken.None);
+        var infs = problem is null ? Directory.EnumerateFiles(dir, "*.inf", SearchOption.AllDirectories).ToList() : [];
+        var named = infs.Count(f => package.HardwareIds.Any(id => File.ReadAllText(f).Contains(string.Join('&', id.Split('&').Take(2)), StringComparison.OrdinalIgnoreCase) ||
+                                                                 System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(f)).Contains(string.Join('&', id.Split('&').Take(2)), StringComparison.OrdinalIgnoreCase)));
+        var blocked = infs.Count == 0 ? null : BlocklistStore.Check(infs, null);
+        Console.WriteLine($"  {package.Title} {package.DriverVersion}: {problem ?? $"{infs.Count} INF, davon {named} mit Gerätekennung"}{(blocked is null ? "" : " | " + blocked)}");
+        if (problem is not null || named == 0) failures++;
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
     }
 }
-
-// Lenovo
-var lenovoUrl = LenovoCatalog.CatalogUrls("81C3", 19045).Last();
-var items = LenovoCatalog.ParseCatalog((await http.GetStringAsync(lenovoUrl)).TrimStart('\uFEFF'));
-var lenovo = new List<LenovoPackage>();
-foreach (var item in items)
-{
-    var bytes = await http.GetByteArrayAsync(item.Location);
-    var ok = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)) == item.Sha256;
-    var p = LenovoCatalog.ParseDescriptor(System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), item.Location);
-    if (p is not null) lenovo.Add(p);
-    if (!ok) Console.WriteLine($"Lenovo Prüfsumme falsch: {item.Location}");
-}
-Console.WriteLine($"Lenovo 81C3: {items.Count} Pakete, {lenovo.Count} Treiber, {lenovo.Count(p => p.ExtractArguments is not null)} entpackbar");
-foreach (var p in lenovo.Take(5)) Console.WriteLine($"  {p.Id} {p.Title} {p.DriverVersion} {p.HardwareIds.FirstOrDefault()} {p.InstallerUrl}");
-
-// Dell
-var dellCab = Path.Combine(temp, "dell.cab");
-await File.WriteAllBytesAsync(dellCab, await http.GetByteArrayAsync(DellCatalog.CatalogUrl));
-var sw = Stopwatch.StartNew();
-using (var reader = new StreamReader(Expand(dellCab), detectEncodingFromByteOrderMarks: true))
-{
-    var dell = DellCatalog.Parse(reader, "0CF4", 19045);
-    Console.WriteLine($"Dell 0CF4 Win10: {dell.Count} Treiber ({sw.ElapsedMilliseconds} ms)");
-    foreach (var p in dell.Take(5)) Console.WriteLine($"  {p.Id} {p.Title} {p.DriverVersion} {p.HardwareIds.Count} IDs {p.Url}");
-}
-using (var reader = new StreamReader(Path.Combine(temp, "dell-x", Directory.EnumerateFiles(Path.Combine(temp, "dell-x")).First()), detectEncodingFromByteOrderMarks: true))
-    Console.WriteLine($"Dell 0CF4 Win11: {DellCatalog.Parse(reader, "0CF4", 26100).Count} Treiber");
-
-// HP
-foreach (var (id, build, ver) in new[] { ("8549", 19045, "22H2"), ("8549", 26100, "24H2") })
-{
-    foreach (var url in HpCatalog.ReferenceUrls(id, build, ver))
-    {
-        var r = await http.GetAsync(url);
-        if (!r.IsSuccessStatusCode) continue;
-        var cab = Path.Combine(temp, $"hp{build}.cab");
-        await File.WriteAllBytesAsync(cab, await r.Content.ReadAsByteArrayAsync());
-        var hp = HpCatalog.Parse(await File.ReadAllTextAsync(Expand(cab)));
-        Console.WriteLine($"HP {id} {build}: {url} -> {hp.Count} Treiber");
-        foreach (var p in hp.Take(5)) Console.WriteLine($"  {p.Id} {p.Title} {p.DriverVersion} {p.HardwareIds.FirstOrDefault()} {p.Url}");
-        break;
-    }
-}
+Console.WriteLine($"Fehler: {failures}");
+return failures == 0 ? 0 : 1;

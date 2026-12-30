@@ -40,6 +40,16 @@ public class DriverVersionTests
         Assert.True(DriverVersion.IsNewer(Offer("2.0.0.0", 2026, 5, 1), Installed("1.0.0.0", 2025, 1, 1)));
 
     [Fact]
+    public void Monitor_inf_of_vendor_replaces_generic_windows_monitor()
+    {
+        var generic = Installed("10.0.26100.1", 2006, 6, 21) with { InfName = "monitor.inf" };
+        var offer = Offer("1.0.0.0", 2026, 1, 1);
+        Assert.True(DriverVersion.IsNewer(offer with { HardwareId = @"MONITOR\DELA0C4" }, generic));
+        Assert.False(DriverVersion.IsNewer(offer with { HardwareId = @"MONITOR\DELA0C4" }, generic with { InfName = "oem12.inf" }));
+        Assert.False(DriverVersion.IsNewer(offer, generic));
+    }
+
+    [Fact]
     public void Older_date_is_not_newer_even_with_higher_version() =>
         Assert.False(DriverVersion.IsNewer(Offer("9.0.0.0", 2024, 1, 1), Installed("1.0.0.0", 2025, 1, 1)));
 

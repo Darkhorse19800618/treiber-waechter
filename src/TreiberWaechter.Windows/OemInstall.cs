@@ -2,7 +2,7 @@ using TreiberWaechter.Core;
 
 namespace TreiberWaechter.Windows;
 
-/// <summary>Gemeinsame Schritte für Pakete der PC-Hersteller (Lenovo, Dell, HP): Signatur prüfen und nur die INF installieren.</summary>
+/// <summary>Gemeinsame Schritte für Pakete der PC-Hersteller (Lenovo, Dell, HP, ASUS): Signatur prüfen und nur die INF installieren.</summary>
 internal static class OemInstall
 {
     private const int ErrorSuccessRebootRequired = 3010;
@@ -60,6 +60,9 @@ internal static class OemInstall
         }
         if (infs.Count == 0)
             return new(InstallResult.Fehlgeschlagen, $"Im {vendor}-Paket steht keine INF-Datei für dieses Gerät.", NotApplicable: true);
+
+        if (BlocklistStore.Check(infs, log) is { } blocked)
+            return new(InstallResult.Fehlgeschlagen, blocked);
 
         var reboot = false;
         var installed = false;
