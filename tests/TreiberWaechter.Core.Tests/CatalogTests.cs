@@ -73,6 +73,8 @@ public class CatalogTests
         var blocked = Catalog(Entry()) with { BlockedSha256 = [new string('A', 64)] };
         Assert.Empty(CatalogRules.ToOffers("hersteller", blocked, [Gpu], 26100));
         Assert.Empty(CatalogRules.ToOffers("hersteller", Catalog(Entry() with { MinOsBuild = 22000 }), [Gpu], 19045));
+        Assert.Empty(CatalogRules.ToOffers("hersteller", Catalog(Entry() with { MaxOsBuild = 21999 }), [Gpu], 26100));
+        Assert.Single(CatalogRules.ToOffers("hersteller", Catalog(Entry() with { MaxOsBuild = 21999 }), [Gpu], 19045));
     }
 
     [Fact]

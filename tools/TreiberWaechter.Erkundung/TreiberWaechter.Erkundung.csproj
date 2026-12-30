@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>$(WindowsTfm)</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/TreiberWaechter.Core/TreiberWaechter.Core.csproj" />
+    <ProjectReference Include="../../src/TreiberWaechter.Windows/TreiberWaechter.Windows.csproj" />
   </ItemGroup>
 </Project>

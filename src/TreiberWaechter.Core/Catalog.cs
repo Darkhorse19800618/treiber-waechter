@@ -41,6 +41,9 @@ public sealed record CatalogEntry
     public bool IsBeta { get; init; }
     /// <summary>Kleinste Windows-Build-Nummer (19045 = Windows 10 22H2).</summary>
     public int MinOsBuild { get; init; } = 19045;
+
+    /// <summary>Letzter passender Windows-Build, wenn der Hersteller für neuere Windows-Versionen eine eigene Fassung liefert.</summary>
+    public int? MaxOsBuild { get; init; }
     public string Architecture { get; init; } = "x64";
 }
 
@@ -83,6 +86,7 @@ public static class CatalogRules
         if (!IsSafeRelativePath(e.InfPath)) return "Ungültiger INF-Pfad.";
         if (!string.Equals(e.Architecture, "x64", StringComparison.OrdinalIgnoreCase)) return "Falsche Architektur.";
         if (osBuild < e.MinOsBuild) return "Windows-Version zu alt.";
+        if (osBuild > e.MaxOsBuild) return "Nur für ältere Windows-Versionen.";
         if (DriverVersion.Parse(e.DriverVersion) is null) return "Ungültige Versionsnummer.";
         if (e.HardwareIds.Count == 0) return "Keine Hardware-IDs.";
         return null;

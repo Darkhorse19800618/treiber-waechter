@@ -162,3 +162,60 @@ public class NvidiaClientTests
         Assert.Null(NvidiaClient.Parse("""{ "DriverAttributes": null }"""));
     }
 }
+
+public class SearchByNameTests
+{
+    private static CatalogHit Hit(string id, string title, string products, int day) =>
+        new(id, title, products, "Drivers", new DateTime(2026, 5, day), "", "");
+
+    [Fact]
+    public void Keeps_newest_per_title_and_windows_and_drops_extras()
+    {
+        CatalogHit[] hits =
+        [
+            Hit("a", "ELAN Mouse Driver Update (1.0.0.1)", "Windows 11 Client, version 25H2 and later", 3),
+            Hit("b", "ELAN Mouse Driver Update (1.0.0.1)", "Windows 11 Client, version 24H2 and later", 2),
+            Hit("c", "ELAN Mouse Driver Update (1.0.0.1)", "Windows 10, Vibranium and later", 1),
+            Hit("d", "ELAN SoftwareComponent Driver Update (2.0.0.0)", "Windows 10", 4),
+            Hit("e", "ELAN Mouse Driver Update (0.9.0.0)", "Windows 7", 4),
+        ];
+        Assert.Equal(["a", "c"], HitFilter.Newest(hits, byName: true).Select(h => h.UpdateId).Order());
+        Assert.Equal(5, HitFilter.Newest(hits, byName: false).Count());
+    }
+
+    [Theory]
+    [InlineData("%I% = Intel, NTamd64.10.0.1..22000", 22000)]
+    [InlineData("%I% = Intel, NTamd64.10.0.1..17763, NTamd64.10.0.1..22000", 19045)]
+    [InlineData("%I% = Intel, NTamd64.10.0", 19045)]
+    [InlineData("%I% = Intel", 19045)]
+    [InlineData("%I% = Intel, NTamd64.10.0.3..20348", null)]
+    [InlineData("%I% = Intel, NTarm64.10.0.1..22000", null)]
+    public void Reads_minimum_windows_build(string line, int? expected) =>
+        Assert.Equal(expected, InfParser.MinOsBuild($"[Manufacturer]\n{line}\n"));
+
+    [Theory]
+    [InlineData("PRO1000/Winx64/NDIS68/e1d.inf", 19045, 21999)]
+    [InlineData("PRO1000\\Winx64\\W11\\e1d.inf", 22000, null)]
+    [InlineData("PRO1000/Winx64/WS2022/e1d.inf", null, null)]
+    [InlineData("PRO1000/Winx64/WS2025/e1d.inf", null, null)]
+    public void Intel_folder_decides_windows_version(string path, int? min, int? max)
+    {
+        var range = IntelClient.WindowsRange(path);
+        Assert.Equal(min, range?.Min);
+        Assert.Equal(max, range?.Max);
+    }
+
+    [Fact]
+    public void Intel_catalog_yields_newest_network_zip()
+    {
+        const string json = """
+            [{"Name":"WLAN","Version":"24","DisplayReleaseDate":"2026-12-08T07:00:00Z","Components":[{"Category":"Wireless"}],"Files":[{"Url":"https://downloadmirror.intel.com/1/wifi.zip"}]},
+             {"Name":"LAN 11","Version":"31.3","DisplayReleaseDate":"2026-10-16T07:00:00Z","Components":[{"Category":"LAN"}],"Files":[{"Url":"https://downloadmirror.intel.com/2/Wired_driver_31.3_x64.zip","Sha1":"08657635F1BDF027E4C9DD242E115A1A85D0BA68"}]},
+             {"Name":"LAN 10","Version":"31.3","DisplayReleaseDate":"2026-10-15T07:00:00Z","Components":[{"Category":"LAN"}],"Files":[{"Url":"https://downloadmirror.intel.com/3/Wired_driver_31.3_x64.zip"}]},
+             {"Name":"Suite","Version":"50","Components":[{"Category":"LAN"}],"Files":[{"Url":"https://downloadmirror.intel.com/4/Killer.exe"},{"Url":"https://example.com/x.zip"}]}]
+            """;
+        var package = Assert.Single(IntelClient.Parse(json));
+        Assert.Equal("https://downloadmirror.intel.com/2/Wired_driver_31.3_x64.zip", package.Url);
+        Assert.Equal("08657635F1BDF027E4C9DD242E115A1A85D0BA68", package.Sha1);
+    }
+}

@@ -1,50 +1,51 @@
-# erkundung Lenovo-Chipsatz 4
+# Probelauf für neue Herstellerquellen auf einem Windows-Rechner von GitHub: liest die echten Listen, lädt und prüft
+# Pakete, installiert und veröffentlicht nichts. Signiert wird mit einem Wegwerfschlüssel, nicht mit dem echten.
 name: Erkundung Herstellerquellen
-# Von Hand starten (oder bei Änderung dieser Datei): Erkundungen für neue Herstellerquellen.
 on:
   push:
+    branches-ignore: [main]
     paths: ['.github/workflows/erkundung.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  erkunden:
+  asus:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Lenovo-Chipsatzpaket 80VV entpacken
+      - shell: pwsh
+        run: dotnet run --project tools/TreiberWaechter.Erkundung -c Release -- "$env:RUNNER_TEMP\erkundung"
+  liste:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        teil: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Neue Suchen probeweise ausführen
         shell: pwsh
+        env:
+          TW_ZEITBUDGET_MINUTEN: 15
         run: |
-          $ProgressPreference = 'SilentlyContinue'
-          $d = "$env:RUNNER_TEMP\lc"; New-Item -ItemType Directory $d -Force | Out-Null
-          $cat = (Invoke-WebRequest 'https://download.lenovo.com/catalog/80VV_Win10.xml' -UseBasicParsing).Content.TrimStart([char]0xFEFF)
-          $loc = ([regex]::Matches($cat, '<location>([^<]*czm703af[^<]*)</location>') | Select-Object -First 1).Groups[1].Value
-          Write-Host "Beschreibung: $loc"
-          $desc = (Invoke-WebRequest $loc -UseBasicParsing).Content.TrimStart([char]0xFEFF)
-          $name = [regex]::Match($desc, '(?s)<Installer>.*?<Name>([^<]+)</Name>').Groups[1].Value
-          $cmd = [regex]::Match($desc, '(?s)<ExtractCommand>([^<]*)</ExtractCommand>').Groups[1].Value
-          Write-Host "Datei: $name  Entpacken: $cmd"
-          $url = $loc.Substring(0, $loc.LastIndexOf('/') + 1) + $name
-          Invoke-WebRequest $url -OutFile "$d\$name" -UseBasicParsing
-          $x = "$d\x"
-          $o = Start-Process "$d\$name" -ArgumentList "/VERYSILENT /DIR=`"$x`" /EXTRACT=`"YES`"" -PassThru
-          if (-not $o.WaitForExit(180000)) { Write-Host "AUSSEN: Zeitüberschreitung"; Get-Process | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-4) } | ForEach-Object { Write-Host "PROZESS: $($_.Name) $($_.Path)" } } else { Write-Host "AUSSEN: Code $($o.ExitCode)" }
-          $setup = Get-Item "$x\SetupChipset.exe"
-          Write-Host "INNEN-EXE: $((Get-AuthenticodeSignature $setup.FullName).Status) $((Get-FileHash $setup.FullName).Hash) / dpinst $((Get-FileHash "$x\dpinst.exe").Hash)"
-          $y = "$d\y"
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          $p = Start-Process $setup.FullName -ArgumentList "-s -extract `"$y`"" -PassThru
-          if (-not $p.WaitForExit(120000)) { Write-Host "INNEN: Zeitüberschreitung"; & taskkill /T /F /PID $p.Id | Out-Null } else { Write-Host "INNEN: Code $($p.ExitCode) nach $($sw.ElapsedMilliseconds) ms" }
-          $infs = Get-ChildItem $y -Recurse -Filter *.inf -ErrorAction SilentlyContinue
-          Write-Host "INNEN: $($infs.Count) INF-Dateien"
-          foreach ($id in 'DEV_5904','DEV_9D10','DEV_9D14','DEV_9D15','DEV_9D21','DEV_9D23','DEV_9D31','DEV_9D58') {
-            $hits = $infs | Select-String -Pattern "VEN_8086&$id" -SimpleMatch | Select-Object -First 2
-            foreach ($h in $hits) { $ver = (Select-String -Path $h.Path -Pattern '^DriverVer' | Select-Object -First 1).Line; Write-Host "$id -> $($h.Path.Substring($y.Length)): $($h.Line.Trim()) | $ver" }
-            if (-not $hits) { Write-Host "$id -> nichts" }
-          }
-          $cat = Get-ChildItem $y -Recurse -Filter *.cat | Select-Object -First 1
-          if ($cat) { Write-Host "CAT: $($cat.Name) $((Get-AuthenticodeSignature $cat.FullName).SignerCertificate.Subject)" }
+          $k = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve]::CreateFromFriendlyName('nistP256'))
+          $env:TW_SIGNING_KEY = $k.ExportPkcs8PrivateKeyPem()
+          $alle = @(Get-Content pruefdienst/suchbegriffe.json -Raw | ConvertFrom-Json | Where-Object byName)
+          $teil = @(for ($i = ${{ matrix.teil }}; $i -lt $alle.Count; $i += 6) { $alle[$i] })
+          New-Item -ItemType Directory probe | Out-Null
+          ConvertTo-Json $teil | Set-Content probe/suchbegriffe.json
+          dotnet run --project tools/TreiberWaechter.Pruefdienst -c Release -- probe/suchbegriffe.json ausgabe
+          # Nur neu geprüfte Einträge, kurz genug für das Protokoll.
+          $e = (Get-Content ausgabe/treiberliste.json -Raw | ConvertFrom-Json).entries
+          $e | Where-Object id -notlike 'intel-*' | Group-Object vendor | Sort-Object Count -Descending | ForEach-Object { Write-Host "HERSTELLER $($_.Count) $($_.Name)" }
+          Write-Host "FIRMWARE $(@($e.hardwareIds | Where-Object { $_ -like 'UEFI*' }).Count)"
+          $e | Where-Object { $_.size -gt 500MB } | ForEach-Object { Write-Host "GROSS $($_.title) $($_.size)" }
+          if ('${{ matrix.teil }}' -eq '0') { $e | Where-Object id -like 'intel-*' | ForEach-Object { Write-Host "INTEL $($_.infPath) $($_.driverVersion) $($_.driverDate) ab $($_.minOsBuild) $($_.hardwareIds.Count) $($_.hardwareIds[0])" } }

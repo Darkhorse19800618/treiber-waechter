@@ -37,6 +37,11 @@ public static partial class DriverVersion
     {
         if (installed is null) return true; // Gerät ohne Treiber: jeder passende Treiber ist ein Gewinn.
 
+        // Der Standard-Monitortreiber von Windows trägt die Windows-Version (10.0.…) und wäre damit immer „neuer“ als jede
+        // Hersteller-INF. Diese passt aber nur zu genau dem Modell und bringt nur Name, Auflösungen und Farbprofil mit.
+        if (string.Equals(installed.InfName, "monitor.inf", StringComparison.OrdinalIgnoreCase) &&
+            offer.HardwareId.StartsWith("MONITOR\\", StringComparison.OrdinalIgnoreCase)) return true;
+
         var offerVersion = Parse(offer.DriverVersion);
         var installedVersion = Parse(installed.Version);
 

@@ -6,6 +6,19 @@ namespace TreiberWaechter.Pruefdienst;
 
 internal sealed record CatalogHit(string UpdateId, string Title, string Products, string Classification, DateTime? LastUpdated, string Version, string Size);
 
+internal static class HitFilter
+{
+    /// <summary>
+    /// Bei der Suche nach Herstellernamen führt der Katalog dasselbe Paket oft ein Dutzend Mal. Behalten wird je Titel
+    /// (mit Version) das neueste für Windows 10 und das neueste für Windows 11, ohne Zusatzsoftware.
+    /// </summary>
+    public static IEnumerable<CatalogHit> Newest(IEnumerable<CatalogHit> hits, bool byName) => !byName ? hits : hits
+        .Where(h => !h.Title.Contains("SoftwareComponent", StringComparison.OrdinalIgnoreCase) && !h.Title.Contains("Extension", StringComparison.OrdinalIgnoreCase))
+        .Where(h => h.Products.Contains("Windows 1", StringComparison.OrdinalIgnoreCase))
+        .GroupBy(h => (h.Title, Windows10: h.Products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase)))
+        .Select(g => g.OrderByDescending(h => h.LastUpdated).First());
+}
+
 /// <summary>
 /// Sucht im Microsoft Update Catalog (catalog.update.microsoft.com). Dort veröffentlichen die Hersteller
 /// ihre von Microsoft geprüften (WHQL) Treiber als reine Treiberpakete (cab), ohne Zusatzsoftware.
@@ -14,9 +27,9 @@ internal sealed partial class UpdateCatalogClient(HttpClient http)
 {
     private const string BaseUrl = "https://www.catalog.update.microsoft.com/";
 
-    public async Task<List<CatalogHit>> SearchAsync(string query, CancellationToken ct)
+    public async Task<List<CatalogHit>> SearchAsync(string query, CancellationToken ct, int page = 0)
     {
-        var html = await http.GetStringAsync(BaseUrl + "Search.aspx?q=" + Uri.EscapeDataString(query), ct);
+        var html = await http.GetStringAsync(BaseUrl + "Search.aspx?q=" + Uri.EscapeDataString(query) + (page > 0 ? $"&p={page}" : ""), ct);
         return ParseSearch(html);
     }
 
