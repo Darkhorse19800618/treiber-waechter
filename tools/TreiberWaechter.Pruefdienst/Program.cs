@@ -344,6 +344,13 @@ async Task<List<CatalogEntry>> CheckVendorArchiveAsync(string url, string vendor
             var inf = InfParser.Parse(infText);
             // Reine Server-Treiber überspringen; Intel legt sie mit ins selbe Paket.
             if (InfParser.MinOsBuild(infText) is not { } minBuild) continue;
+            int? maxBuild = null;
+            if (vendor == "Intel")
+            {
+                if (IntelClient.WindowsRange(Path.GetRelativePath(extracted, infPath)) is not { } range) continue;
+                minBuild = Math.Max(minBuild, range.Min);
+                maxBuild = range.Max;
+            }
             if (inf.HardwareIds.Count == 0 || inf.DriverDate is null || DriverVersion.Parse(inf.DriverVersion) is null) continue;
             var cat = inf.CatalogFile is null ? null : Directory.EnumerateFiles(Path.GetDirectoryName(infPath)!)
                 .FirstOrDefault(f => string.Equals(Path.GetFileName(f), inf.CatalogFile, StringComparison.OrdinalIgnoreCase));
@@ -374,6 +381,7 @@ async Task<List<CatalogEntry>> CheckVendorArchiveAsync(string url, string vendor
                 PackageType = packageType,
                 InfPath = Path.GetRelativePath(extracted, infPath).Replace('\\', '/'),
                 MinOsBuild = minBuild,
+                MaxOsBuild = maxBuild,
             });
         }
     }

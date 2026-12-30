@@ -44,4 +44,16 @@ internal sealed class IntelClient(HttpClient http)
         item.TryGetProperty("Components", out var c) && c.ValueKind == JsonValueKind.Array ? c.EnumerateArray().Select(x => Text(x, "Category")).OfType<string>() : [];
 
     private static string? Text(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    /// <summary>
+    /// Intel legt dieselbe INF je Windows-Version in einen eigenen Ordner: NDIS68 für Windows 10, W11 für Windows 11, WS… für
+    /// Windows Server. Nur die ersten beiden sind für PCs; null heißt überspringen.
+    /// </summary>
+    public static (int Min, int? Max)? WindowsRange(string infPath)
+    {
+        var folders = infPath.Split('/', '\\');
+        if (folders.Contains("W11", StringComparer.OrdinalIgnoreCase)) return (22000, null);
+        if (folders.Contains("NDIS68", StringComparer.OrdinalIgnoreCase)) return (19045, 21999);
+        return null;
+    }
 }

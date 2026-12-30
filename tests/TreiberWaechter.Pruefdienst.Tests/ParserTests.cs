@@ -193,6 +193,18 @@ public class SearchByNameTests
     public void Reads_minimum_windows_build(string line, int? expected) =>
         Assert.Equal(expected, InfParser.MinOsBuild($"[Manufacturer]\n{line}\n"));
 
+    [Theory]
+    [InlineData("PRO1000/Winx64/NDIS68/e1d.inf", 19045, 21999)]
+    [InlineData("PRO1000\\Winx64\\W11\\e1d.inf", 22000, null)]
+    [InlineData("PRO1000/Winx64/WS2022/e1d.inf", null, null)]
+    [InlineData("PRO1000/Winx64/WS2025/e1d.inf", null, null)]
+    public void Intel_folder_decides_windows_version(string path, int? min, int? max)
+    {
+        var range = IntelClient.WindowsRange(path);
+        Assert.Equal(min, range?.Min);
+        Assert.Equal(max, range?.Max);
+    }
+
     [Fact]
     public void Intel_catalog_yields_newest_network_zip()
     {
