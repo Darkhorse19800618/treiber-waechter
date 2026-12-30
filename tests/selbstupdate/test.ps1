@@ -32,6 +32,8 @@ try {
     Warte 'Oberfläche läuft' { Oberflaeche } 30
 
     $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', "`"$Pakete`"" -PassThru -WindowStyle Hidden
+    # Sonst fragt der Dienst manchmal, bevor der Webserver lauscht, und versucht es erst viel später wieder.
+    Warte 'Webserver läuft' { try { (Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 5).StatusCode -eq 200 } catch { $false } } 60
 
     Write-Host '--- Gefälschte Beschreibung wird abgelehnt'
     $gut = Get-Content "$Pakete/v0.0.2/programm.json" -Raw | ConvertFrom-Json
