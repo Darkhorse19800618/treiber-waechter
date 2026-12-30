@@ -15,6 +15,12 @@ if (args.Contains("--schluessel-erzeugen", StringComparer.OrdinalIgnoreCase))
     return KeyTool.Run();
 }
 
+// Vom Dienst gestartet: tauscht die Programmdateien gegen die neue Version aus.
+if (args.Contains(ProgramSwap.Argument, StringComparer.OrdinalIgnoreCase))
+{
+    return await ProgramSwap.RunAsync(args);
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o => o.ServiceName = "TreiberWaechter");
 builder.Logging.AddEventLog(new EventLogSettings { SourceName = "TreiberWaechter", LogName = "Application" });
@@ -38,6 +44,7 @@ builder.Services.AddSingleton(sp =>
         BootTimeUtc = WindowsSystemConditions.BootTimeUtc,
     };
 });
+builder.Services.AddSingleton<SelfUpdater>();
 builder.Services.AddHostedService<SchedulerWorker>();
 builder.Services.AddHostedService<PipeServer>();
 

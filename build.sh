@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 VERSION=$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props)
 OUT=artifacts/TreiberWaechter-$VERSION
 rm -rf "$OUT" "artifacts/TreiberWaechter-$VERSION.zip"
-dotnet test tests/TreiberWaechter.Core.Tests -c Release
+[ -n "${OHNE_TESTS:-}" ] || dotnet test tests/TreiberWaechter.Core.Tests -c Release
 for p in TreiberWaechter.Dienst TreiberWaechter.App; do
   dotnet publish "src/$p" -c Release -r win-x64 --self-contained -p:DebugType=none -o "$OUT/Programm"
 done

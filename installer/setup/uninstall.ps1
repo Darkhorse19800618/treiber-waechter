@@ -28,6 +28,7 @@ try {
     Remove-Item -Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$dienstName" -Recurse -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
     Remove-Item -Path $ziel -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "$ziel-Update" -Recurse -Force -ErrorAction SilentlyContinue
 
     Write-Host ''
     Write-Host 'Installierte Treiber bleiben erhalten.'

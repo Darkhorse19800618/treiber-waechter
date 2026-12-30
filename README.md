@@ -30,9 +30,19 @@ Noch offen:
 - **N02** Abgleich mit der Microsoft-Sperrliste für anfällige Treiber (bei Windows-Update-Treibern bereits durch Microsoft abgedeckt, wird mit den Herstellerquellen nötig).
 - **N11** signierte, nachladbare Quellenliste.
 - **F18/F19** Beta-Treiber und Problemhinweise.
-- **F20** Selbstaktualisierung.
 - Richtiger Installer (MSI oder Inno Setup) und digitale Signatur des Programms (SmartScreen).
 - **N07** Messung von CPU und Speicher im Leerlauf auf echten Testsystemen.
+
+## Selbstaktualisierung (F20)
+
+Der Dienst liest alle 12 Stunden `programm.json` im Zweig `programm`. Die Datei ist mit demselben Schlüssel signiert wie die
+Treiberliste und nennt Version, Adresse und SHA-256 des Pakets. Nur neuere Versionen werden angenommen. Eine Kopie der neuen
+Version hält den Dienst an, tauscht den Programmordner aus und prüft, ob der neue Dienst antwortet; sonst kommt die alte
+Version zurück (`ProgramSwap`). Protokoll: `C:\ProgramData\TreiberWaechter\programm-update.log`.
+
+**Neue Version veröffentlichen:** `Version` in `Directory.Build.props` erhöhen und auf `main` bringen. Der Ablauf
+„Veröffentlichung“ testet den Wechsel auf einem echten Windows, baut das Paket, signiert es und stellt es bereit. Danach
+richten alle PCs die Version von selbst ein.
 
 ## Bauen
 

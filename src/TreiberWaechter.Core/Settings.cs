@@ -38,6 +38,9 @@ public sealed record Settings
     /// <summary>Bei getakteten Verbindungen nicht suchen oder laden (N08).</summary>
     public bool PauseOnMeteredConnection { get; init; } = true;
 
+    /// <summary>Der Treiber-Wächter hält sich selbst aktuell (F20).</summary>
+    public bool AutoUpdateProgram { get; init; } = true;
+
     /// <summary>Beta-Treiber zulassen (F18, Kann). Aus.</summary>
     public bool AllowBeta { get; init; }
 

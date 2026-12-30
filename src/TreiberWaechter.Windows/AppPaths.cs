@@ -12,6 +12,10 @@ public static class AppPaths
     public static string State => Path.Combine(DataRoot, "zustand.json");
     public static string History => Path.Combine(DataRoot, "verlauf.jsonl");
     public static string Backups => Path.Combine(DataRoot, "Sicherungen");
+    public static string ProgramUpdate => Path.Combine(DataRoot, "programm-update.json");
+    /// <summary>Hinterlässt das Hilfsprogramm, wenn es zur alten Version zurückwechseln musste.</summary>
+    public static string ProgramUpdateFailure => Path.Combine(DataRoot, "programm-update-fehler.txt");
+    public static string ProgramUpdateLog => Path.Combine(DataRoot, "programm-update.log");
     public static string Vendor => Path.Combine(DataRoot, "Hersteller");
 
     /// <summary>

@@ -187,6 +187,7 @@ internal sealed class MainForm : Form
             _progress.Value = Math.Clamp(s.ProgressPercent ?? 0, 0, 100);
         }
         ShowRunResult(s);
+        _settings.ShowProgramUpdate(s);
 
         // Unter dem Balken: was gerade passiert, oder warum Installationen warten.
         var line = s.IsBusy ? s.Activity : s.InstallWaitReason is { } why

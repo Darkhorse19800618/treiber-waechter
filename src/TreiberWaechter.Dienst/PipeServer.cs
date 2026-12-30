@@ -15,6 +15,7 @@ namespace TreiberWaechter.Dienst;
 public sealed class PipeServer(
     UpdateEngine engine,
     CheckTrigger trigger,
+    SelfUpdater updater,
     WindowsSystemConditions conditions,
     ILogger<PipeServer> logger) : BackgroundService
 {
@@ -96,7 +97,7 @@ public sealed class PipeServer(
         switch (request.Command)
         {
             case Commands.Status:
-                return PipeResponse.Success(engine.Status with { ServiceVersion = typeof(PipeServer).Assembly.GetName().Version?.ToString(3) ?? "" });
+                return PipeResponse.Success(engine.Status with { ServiceVersion = typeof(PipeServer).Assembly.GetName().Version?.ToString(3) ?? "", ProgramUpdateMessage = updater.LastMessage });
 
             case Commands.History:
                 var max = request.Data?.ValueKind == JsonValueKind.Number ? request.Data.Value.GetInt32() : 500;
@@ -114,6 +115,10 @@ public sealed class PipeServer(
             case Commands.CheckNow:
                 trigger.Fire();
                 return PipeResponse.Success(message: "Prüfung gestartet.");
+
+            case Commands.UpdateProgram:
+                trigger.FireProgramUpdate();
+                return PipeResponse.Success(message: "Suche nach einer neuen Version gestartet.");
 
             case Commands.Approve:
                 var key = Read<string>(request);
