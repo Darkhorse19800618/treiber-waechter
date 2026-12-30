@@ -3,6 +3,8 @@
 using TreiberWaechter.Core;
 using TreiberWaechter.Windows;
 
+// Aus pwsh heraus gestartet, fände Windows PowerShell 5.1 sonst die falschen Module und könnte keine Signatur prüfen.
+Environment.SetEnvironmentVariable("PSModulePath", null);
 var temp = Directory.CreateDirectory(args[0]).FullName;
 using var http = new HttpClient();
 http.DefaultRequestHeaders.UserAgent.ParseAdd("TreiberWaechter/0.7");

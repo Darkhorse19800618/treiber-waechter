@@ -43,8 +43,9 @@ jobs:
           New-Item -ItemType Directory probe | Out-Null
           ConvertTo-Json $teil | Set-Content probe/suchbegriffe.json
           dotnet run --project tools/TreiberWaechter.Pruefdienst -c Release -- probe/suchbegriffe.json ausgabe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: probe-${{ matrix.teil }}
-          path: ausgabe/treiberliste.json
-          retention-days: 3
+          # Nur neu geprüfte Einträge, kurz genug für das Protokoll.
+          $e = (Get-Content ausgabe/treiberliste.json -Raw | ConvertFrom-Json).entries
+          $e | Where-Object id -notlike 'intel-*' | Group-Object vendor | Sort-Object Count -Descending | ForEach-Object { Write-Host "HERSTELLER $($_.Count) $($_.Name)" }
+          Write-Host "FIRMWARE $(@($e.hardwareIds | Where-Object { $_ -like 'UEFI*' }).Count)"
+          $e | Where-Object { $_.size -gt 500MB } | ForEach-Object { Write-Host "GROSS $($_.title) $($_.size)" }
+          if ('${{ matrix.teil }}' -eq '0') { $e | Where-Object id -like 'intel-*' | ForEach-Object { Write-Host "INTEL $($_.infPath) $($_.driverVersion) $($_.driverDate) ab $($_.minOsBuild) $($_.hardwareIds.Count) $($_.hardwareIds[0])" } }
