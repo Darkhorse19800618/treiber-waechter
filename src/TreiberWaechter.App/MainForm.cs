@@ -168,8 +168,13 @@ internal sealed class MainForm : Form
         var response = await ServiceClient.SendAsync(Commands.Status, null, TimeSpan.FromSeconds(5));
         if (!response.Ok) return;
         var wasBusy = _lastStatus?.IsBusy == true;
+        var before = _lastStatus?.Devices;
         _lastStatus = response.Data!.Value.Deserialize<StatusDto>(Json.Compact)!;
         ShowStatus(_lastStatus);
+        // Kurz nach dem Start des Dienstes (z. B. nach einem Selbstupdate) kommt die Geräteliste erst mit einer späteren
+        // Antwort. Nur bei Änderungen neu füllen, sonst springt die Liste beim Lesen an den Anfang.
+        if (before is null || !before.SequenceEqual(_lastStatus.Devices)) FillDevices();
+        else UpdateDeviceButtons();
         // Nach dem Ende eines Laufs alles neu laden, damit neue Versionen und der Verlauf sofort zu sehen sind.
         if (wasBusy && !_lastStatus.IsBusy) await RefreshAllAsync();
     }
