@@ -597,6 +597,25 @@ public sealed class EngineTests : IDisposable
         Assert.Equal(ExternalChange.Konflikt, DriverConflicts.Classify(ours with { MatchedHardwareId = "HW_GPU&SUBSYS_1" }, device));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Conflict_ends_when_windows_refuses_the_newer_driver(bool rejectedByPnputil)
+    {
+        await Cycle();
+        SetDriver("1.5.0.0");
+        await Cycle();
+        if (rejectedByPnputil) { _source.NextResult = InstallResult.Fehlgeschlagen; _source.NotApplicable = true; }
+        else _source.KeepOldDriver = true;
+
+        _engine.Approve("wu:U1");
+        await Cycle();
+        await Cycle();
+
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+        Assert.Equal(2, _source.Installed.Count);
+    }
+
     [Fact]
     public async Task Own_rollback_is_no_conflict()
     {

@@ -27,4 +27,4 @@ jobs:
           }
           Copy-Item installer/* paket -Recurse
       - shell: pwsh
-        run: ./tests/verbrauch/messen.ps1 -Paket (Resolve-Path paket)
+        run: ./tests/verbrauch/messen.ps1 -Paket (Resolve-Path paket) -MaxCpuProzent 1 -MaxSpeicherMB 50

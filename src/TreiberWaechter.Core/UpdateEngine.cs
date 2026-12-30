@@ -833,6 +833,12 @@ public sealed class UpdateEngine
         _state.Update(s => s with { InstalledDrivers = [.. s.InstalledDrivers.Where(r => !Same(r.InstanceId, device.InstanceId)), record] });
     }
 
+    /// <summary>Lässt sich die neuere Version nicht zurückholen, gibt es nichts mehr zu entscheiden.</summary>
+    private void CloseConflict(string instanceId)
+    {
+        if (State.InstalledDrivers.Any(r => Same(r.InstanceId, instanceId) && r.ReplacedByVersion is not null)) ForgetInstalled(instanceId);
+    }
+
     private void ForgetInstalled(string instanceId)
     {
         if (State.InstalledDrivers.Any(r => Same(r.InstanceId, instanceId)))
@@ -860,6 +866,7 @@ public sealed class UpdateEngine
 
     private void ExcludeOffer(DeviceInfo device, string offerKey, string? version, string reason)
     {
+        CloseConflict(device.InstanceId);
         var settings = Settings;
         if (settings.Exclusions.Any(e => Same(e.InstanceId, device.InstanceId) && e.OfferKey == offerKey)) return;
         SaveSettings(settings with
@@ -956,6 +963,7 @@ public sealed class UpdateEngine
             return s with { FailedAttempts = attempts, FailedReasons = reasons };
         });
         var state = State;
+        if (GaveUp(state, device, offer)) CloseConflict(device.InstanceId);
         var note = GaveUp(state, device, offer)
             ? GaveUpNote(state, device, offer)
             : $"Letzter Versuch fehlgeschlagen ({state.FailedAttempts[key]} von {MaxAttemptsPerOffer}): {reason.Trim()}";

@@ -48,7 +48,8 @@ Noch offen:
 - **N11** nur teilweise: Hersteller in der Treiberliste lassen sich ohne neue Programmversion ergänzen, eigene Kataloge von PC-Herstellern nicht.
 - **F18/F19** Beta-Treiber und Problemhinweise.
 - Richtiger Installer (MSI oder Inno Setup) und digitale Signatur des Programms (SmartScreen).
-- **N07** Messung von CPU und Speicher im Leerlauf auf echten Testsystemen.
+- **N07** auf Pascals PCs nachmessen. Auf dem Windows-Rechner von GitHub prüft der Ablauf „Verbrauch“ die Grenzwerte
+  (30.12.2026: Dienst und Symbol zusammen 0,05 % CPU, 13 bis 17 MB; vorher 121 MB).
 
 ## Selbstaktualisierung (F20)
 
