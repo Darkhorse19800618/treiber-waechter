@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using TreiberWaechter.Core;
 using TreiberWaechter.Windows;
 
@@ -37,7 +38,7 @@ public sealed class CheckTrigger
 }
 
 /// <summary>Zeitplan (F04): Prüfung nach Intervall, zusätzlich manuell auslösbar.</summary>
-public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, SelfUpdater updater, ILogger<SchedulerWorker> logger) : BackgroundService
+public sealed partial class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, SelfUpdater updater, ILogger<SchedulerWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(15);
@@ -95,7 +96,16 @@ public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, S
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        // Bis zur nächsten Prüfung vergehen Stunden: Was dafür geladen wurde, muss nicht so lange im RAM liegen.
+        SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1);
     }
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetCurrentProcess();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetProcessWorkingSetSize(nint process, nint minimum, nint maximum);
 
     private async Task Safe(Func<Task> action, string what)
     {

@@ -56,6 +56,12 @@ Start-Process "$ziel\TreiberWaechter.exe" '--hintergrund'
 Warte 'Oberfläche läuft' { @(Get-Process TreiberWaechter -ErrorAction SilentlyContinue).Count -eq 1 } 30
 Write-Host "Geräte: $((Frage 'status').data.devices.Count)"
 
+# Dieselben Auskünfte von Windows Update, die der Dienst nutzt, um Konflikte zu erkennen.
+$wu = New-Object -ComObject Microsoft.Update.Session
+$verlauf = $wu.CreateUpdateSearcher(); $anzahl = $verlauf.GetTotalHistoryCount()
+Write-Host "Windows Update: installiert gerade = $($wu.CreateUpdateInstaller().IsBusy), Einträge im Verlauf = $anzahl"
+if ($anzahl) { $verlauf.QueryHistory(0, [Math]::Min(3, $anzahl)) | ForEach-Object { Write-Host "  $($_.Date) $($_.Date.Kind) [$($_.ClientApplicationID)] $($_.Title)" } }
+
 Frage 'jetzt-pruefen' | Out-Null
 Start-Sleep 5
 $start = Get-Date; $script:max = 0

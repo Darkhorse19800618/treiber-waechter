@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace TreiberWaechter.Windows;
 
 /// <summary>Fragt Windows Update, ob es gerade installiert und was es installiert hat. Ändert nichts daran.</summary>
@@ -17,7 +15,7 @@ public static class WindowsUpdateActivity
             dynamic installer = Session().CreateUpdateInstaller();
             return (bool)installer.IsBusy;
         }
-        catch (Exception ex) when (ex is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        catch (Exception) // z. B. Dienst abgeschaltet oder kein Zugriff
         {
             return false;
         }
