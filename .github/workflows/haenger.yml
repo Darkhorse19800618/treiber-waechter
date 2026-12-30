@@ -1,4 +1,4 @@
-# Vorübergehend: sucht den Hänger aus Lauf 52862919269 (Dienst reagiert nach dem Start nicht auf Anfragen).
+# Vorübergehend: sucht den Hänger aus Lauf 52862919269 auf frisch gestarteten Rechnern.
 name: Haenger-Suche
 on:
   push:
@@ -7,45 +7,26 @@ on:
 permissions:
   contents: read
 jobs:
-  suche:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        variante: [jetzt, ohne-warten]
-        nr: [1, 2, 3, 4]
+  bauen:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with: { dotnet-version: "10.0.x" }
+      - run: bash tests/selbstupdate/bauen.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: haenger-pakete, path: artifacts/e2e, retention-days: 1, compression-level: 0 }
+  windows:
+    needs: bauen
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        nr: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: haenger-pakete, path: e2e }
       - shell: pwsh
-        run: |
-          if ('${{ matrix.variante }}' -eq 'ohne-warten') {
-            $f = 'src/TreiberWaechter.Dienst/SchedulerWorker.cs'
-            (Get-Content $f -Raw).Replace('GC.WaitForPendingFinalizers();', '') | Set-Content $f
-          }
-          dotnet publish src/TreiberWaechter.Dienst -c Release -r win-x64 --self-contained -p:DebugType=none -o "$env:ProgramFiles/TreiberWaechter"
-          if ($LASTEXITCODE) { exit 1 }
-          dotnet tool install -g dotnet-stack
-      - shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Frage([string]$b) {
-            $p = [IO.Pipes.NamedPipeClientStream]::new('.', 'TreiberWaechter.Dienst', 'InOut')
-            try { $p.Connect(5000); $w = [IO.StreamWriter]::new($p, [Text.UTF8Encoding]::new($false)); $w.AutoFlush = $true
-              $w.WriteLine("{`"command`":`"$b`"}"); [IO.StreamReader]::new($p, [Text.Encoding]::UTF8).ReadLine() | ConvertFrom-Json } finally { $p.Dispose() }
-          }
-          New-Service TreiberWaechter -BinaryPathName "`"$env:ProgramFiles\TreiberWaechter\TreiberWaechter.Dienst.exe`"" | Out-Null
-          $h = 0
-          foreach ($i in 1..30) {
-            Start-Service TreiberWaechter
-            foreach ($n in 1..20) { try { Frage 'programm-aktualisieren' | Out-Null; break } catch { Start-Sleep -Milliseconds 300 } }
-            $uhr = [Diagnostics.Stopwatch]::StartNew(); $ok = $false
-            while (-not $ok -and $uhr.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 300; $ok = [bool](Frage 'status').data.programUpdateMessage }
-            Write-Host ("{0}: {1} nach {2:0.0} s, Geräte {3}" -f $i, $(if ($ok) { 'OK' } else { 'HÄNGT' }), $uhr.Elapsed.TotalSeconds, (Frage 'status').data.devices.Count)
-            if (-not $ok) { $h++; dotnet-stack report -p (Get-Process TreiberWaechter.Dienst).Id }
-            Get-Process TreiberWaechter.Dienst | Stop-Process -Force; Start-Sleep 1
-            if ($h -ge 2) { break }
-          }
-          Write-Host "ERGEBNIS: $h Hänger"
+        run: ./tests/selbstupdate/test.ps1 -Pakete e2e

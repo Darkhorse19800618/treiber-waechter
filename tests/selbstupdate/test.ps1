@@ -64,6 +64,15 @@ try {
     Warte 'Zwischendateien gelöscht' { -not (Test-Path "$ziel-Update") } 60
     Write-Host 'Alles bestanden.' -ForegroundColor Green
 }
+catch {
+    # Was macht der Dienst gerade? Ohne das lässt sich ein seltener Hänger hinterher nicht erklären.
+    Write-Host '--- Zustand beim Fehler'
+    try { $d = (Frage 'status').data; Write-Host "Version $($d.serviceVersion), beschäftigt $($d.isBusy), Tätigkeit '$($d.activity)', Meldung '$($d.programUpdateMessage)', Geräte $($d.devices.Count)" } catch { Write-Host "Dienst antwortet nicht: $_" }
+    if ($server) { Write-Host "Webserver beendet: $($server.HasExited)"; try { Write-Host "Webserver antwortet: $((Invoke-WebRequest 'http://127.0.0.1:8765/programm.json' -TimeoutSec 10).StatusCode)" } catch { Write-Host "Webserver: $_" } }
+    $p = Get-Process TreiberWaechter.Dienst -ErrorAction SilentlyContinue
+    if ($p) { dotnet tool install -g dotnet-stack | Out-Null; & "$env:USERPROFILE\.dotnet\tools\dotnet-stack.exe" report -p $p[0].Id }
+    throw
+}
 finally {
     Write-Host '--- programm-update.log'
     Get-Content "$daten/programm-update.log" -ErrorAction SilentlyContinue
