@@ -51,6 +51,3 @@ jobs:
           path: e2e
       - shell: pwsh
         run: ./tests/setup/test.ps1 -Pakete e2e
-      - if: always()
-        shell: pwsh
-        run: ./tests/setup/bilder.ps1 -Pakete (Resolve-Path e2e)
