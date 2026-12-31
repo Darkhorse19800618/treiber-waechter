@@ -34,7 +34,7 @@ if broken:
 PY
   (cd "$dir" && OHNE_TESTS=1 ./build.sh >"$dir.log" 2>&1) || { tail -40 "$dir.log"; exit 1; }
   mkdir -p "$OUT/v$version"
-  cp "$dir/artifacts/TreiberWaechter-$version.zip" "$OUT/v$version/"
+  cp "$dir/artifacts/TreiberWaechter-$version.zip" "$dir/artifacts/TreiberWaechter-Setup.exe" "$OUT/v$version/"
   (cd "$dir" && dotnet run --project veroeffentlichung/TreiberWaechter.Veroeffentlichen -c Release -- "$OUT/v$version/TreiberWaechter-$version.zip" "$version" "$OUT/v$version/programm.json")
 }
 # Gleichzeitig, jede Version in ihrem eigenen Ordner.

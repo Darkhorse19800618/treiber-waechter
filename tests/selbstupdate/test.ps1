@@ -44,11 +44,16 @@ try {
     if ((Version) -ne '0.0.1') { throw 'Version hat sich geändert.' }
 
     Write-Host '--- Update auf eine gute Version'
+    # Wie auf PCs, die mit 0.8.0 oder älter eingerichtet wurden.
+    $apps = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TreiberWaechter'
+    Set-ItemProperty $apps UninstallString 'powershell.exe alt'
     Copy-Item "$Pakete/v0.0.2/programm.json" "$Pakete/programm.json" -Force
     Frage 'programm-aktualisieren' | Out-Null
     Warte 'Version 0.0.2 läuft' { (Version) -eq '0.0.2' }
     Warte 'Verlauf meldet Erfolg' { @(Verlauf | Where-Object { $_.kind -eq 'Installiert' -and $_.newVersion -eq '0.0.2' }).Count -eq 1 } 30
     Warte 'Version unter Apps & Features' { (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TreiberWaechter').DisplayVersion -eq '0.0.2' } 30
+    $eintrag = (Get-ItemProperty $apps).UninstallString
+    if ($eintrag -ne "`"$ziel\setup\Deinstallieren.exe`"" -or -not (Test-Path "$ziel\setup\Deinstallieren.exe")) { throw "Deinstallation nicht umgestellt: $eintrag" }
     Warte 'Oberfläche wieder da' { Oberflaeche } 30
     if ((Get-Process TreiberWaechter)[0].MainModule.FileName -ne "$ziel\TreiberWaechter.exe") { throw 'Oberfläche läuft aus dem falschen Ordner.' }
     if (-not (Test-Path "$ziel\setup\uninstall.ps1")) { throw 'uninstall.ps1 fehlt.' }

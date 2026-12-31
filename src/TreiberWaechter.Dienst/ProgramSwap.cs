@@ -50,7 +50,7 @@ internal static class ProgramSwap
             swapped = true;
             StartService();
             if (!await AnswersAsync(version)) throw new InvalidOperationException("Die neue Version ist nicht gestartet.");
-            SetDisplayedVersion(version);
+            UpdateAppsEntry(install, version);
             Log($"Version {version} läuft.");
         }
         catch (Exception ex)
@@ -163,11 +163,16 @@ internal static class ProgramSwap
         return false;
     }
 
-    /// <summary>Version unter „Apps &amp; Features“.</summary>
-    private static void SetDisplayedVersion(string version)
+    /// <summary>Version und Deinstallation unter „Apps &amp; Features“. Bis 0.8.0 stand dort noch das PowerShell-Skript.</summary>
+    private static void UpdateAppsEntry(string install, string version)
     {
         using var key = Registry.LocalMachine.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + ServiceName, writable: true);
-        key?.SetValue("DisplayVersion", version);
+        if (key is null) return;
+        key.SetValue("DisplayVersion", version);
+        var uninstaller = Path.Combine(install, "setup", "Deinstallieren.exe");
+        if (!File.Exists(uninstaller)) return;
+        key.SetValue("UninstallString", $"\"{uninstaller}\"");
+        key.SetValue("QuietUninstallString", $"\"{uninstaller}\" /S");
     }
 
     private static void Log(string text)

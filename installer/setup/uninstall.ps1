@@ -1,10 +1,12 @@
 ﻿# Treiber-Wächter – Deinstallation
 #Requires -Version 5.1
+# -Still: aufgerufen von Deinstallieren.exe, ohne Rückfragen. Der Grund eines Fehlers steht danach in -Fehlerdatei.
+param([switch]$Still, [switch]$DatenLoeschen, [string]$Fehlerdatei)
 $ErrorActionPreference = 'Stop'
 
 $istAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $istAdmin) {
+if (-not $istAdmin -and -not $Still) {
     Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     exit
 }
@@ -32,8 +34,8 @@ try {
 
     Write-Host ''
     Write-Host 'Installierte Treiber bleiben erhalten.'
-    $antwort = Read-Host "Auch Verlauf und Treibersicherungen in $daten löschen? (j/n)"
-    if ($antwort -match '^[jJyY]') {
+    if (-not $Still) { $DatenLoeschen = (Read-Host "Auch Verlauf und Treibersicherungen in $daten löschen? (j/n)") -match '^[jJyY]' }
+    if ($DatenLoeschen) {
         Remove-Item -Path $daten -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host 'Daten gelöscht.'
     } else {
@@ -44,5 +46,8 @@ try {
 }
 catch {
     Write-Host "Die Deinstallation ist fehlgeschlagen: $($_.Exception.Message)" -ForegroundColor Red
+    if ($Fehlerdatei) { Set-Content -Path $Fehlerdatei -Value $_.Exception.Message -Encoding Unicode }
+    if ($Still) { exit 1 }
 }
+if ($Still) { exit 0 }
 Read-Host 'Zum Schließen Enter drücken'
