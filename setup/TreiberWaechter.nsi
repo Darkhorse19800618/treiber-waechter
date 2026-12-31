@@ -27,7 +27,10 @@ VIAddVersionKey "LegalCopyright" "Kostenlose Weitergabe erlaubt, kein Verkauf"
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${SEITE}"
+!define MUI_WELCOMEFINISHPAGE_BITMAP_STRETCH AspectFitHeight
 !define MUI_ABORTWARNING
+SpaceTexts none
 !define MUI_WELCOMEPAGE_TITLE "${PRODUKT} ${VERSION} einrichten"
 !define MUI_WELCOMEPAGE_TEXT "${PRODUKT} hält die Gerätetreiber dieses PCs im Hintergrund aktuell.$\r$\n$\r$\n\
 • Neue Treiber kommen nur aus offiziellen Quellen und werden nach 7 Tagen Wartezeit von selbst installiert. Das lässt sich in den Einstellungen ändern.$\r$\n$\r$\n\
@@ -47,6 +50,7 @@ Eine vorhandene Version wird ersetzt, Einstellungen und Verlauf bleiben erhalten
 !define MUI_COMPONENTSPAGE_NODESC
 !define MUI_PAGE_HEADER_SUBTEXT "Installierte Treiber bleiben in jedem Fall erhalten."
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Wähle, was entfernt werden soll."
+!define MUI_COMPONENTSPAGE_TEXT_COMPLIST "Entfernen:"
 !insertmacro MUI_UNPAGE_COMPONENTS
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "German"
@@ -103,11 +107,11 @@ Section "-Programm"
 SectionEnd
 !endif
 
-Section "un.${PRODUKT} (Programm und Hintergrunddienst)"
+Section "un.Programm und Hintergrunddienst"
   SectionIn RO
 SectionEnd
 
-Section /o "un.Auch Einstellungen, Verlauf und Treibersicherungen löschen" UN_DATEN
+Section /o "un.Einstellungen, Verlauf, Sicherungen" UN_DATEN
 SectionEnd
 
 Section "-un.Entfernen"

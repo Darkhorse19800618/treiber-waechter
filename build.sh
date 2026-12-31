@@ -13,7 +13,7 @@ done
 cp -r installer/* "$OUT/"
 # Deinstallieren.exe liegt im Programmordner, damit auch die Selbstaktualisierung sie mitbringt.
 mkdir -p "$OUT/Programm/setup"
-nsis() { makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$VERSION" -DPAKET="$PWD/$OUT" -DICON="$PWD/src/TreiberWaechter.App/TreiberWaechter.ico" "$@" setup/TreiberWaechter.nsi; }
+nsis() { makensis -DSEITE="$PWD/setup/seite.bmp" -V2 -INPUTCHARSET UTF8 -DVERSION="$VERSION" -DPAKET="$PWD/$OUT" -DICON="$PWD/src/TreiberWaechter.App/TreiberWaechter.ico" "$@" setup/TreiberWaechter.nsi; }
 nsis -DZIEL="$PWD/artifacts/zwischen.exe" -DNUR_DEINSTALLIEREN="$PWD/$OUT/Programm/setup/Deinstallieren.exe"
 rm artifacts/zwischen.exe
 nsis -DZIEL="$PWD/$SETUP"
