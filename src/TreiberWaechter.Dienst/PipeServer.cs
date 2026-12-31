@@ -123,7 +123,7 @@ public sealed class PipeServer(
             case Commands.Approve:
                 var key = Read<string>(request);
                 if (string.IsNullOrWhiteSpace(key)) return PipeResponse.Failure("Kein Update angegeben.");
-                engine.Approve(key);
+                engine.Approve(key, despiteProblem: true);
                 trigger.Fire();
                 return PipeResponse.Success(message: "Freigegeben. Die Installation startet gleich.");
 

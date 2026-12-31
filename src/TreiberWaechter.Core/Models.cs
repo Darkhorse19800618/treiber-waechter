@@ -77,6 +77,8 @@ public enum DecisionKind
     Uebersprungen,
     /// <summary>Windows Update oder ein anderes Programm hat diese Version wieder ersetzt; der Nutzer entscheidet.</summary>
     Konflikt,
+    /// <summary>Zu dieser Version ist ein Problem bekannt (F19); der Nutzer entscheidet.</summary>
+    BekanntesProblem,
 }
 
 public sealed record UpdateDecision(DecisionKind Kind, string Reason, DateTime? HeldUntil = null);
@@ -93,6 +95,8 @@ public enum DeviceState
     Ausgeschlossen,
     /// <summary>Ein anderer hat den installierten Treiber gegen einen älteren getauscht.</summary>
     Konflikt,
+    /// <summary>Update gefunden, zu dem ein Problem bekannt ist.</summary>
+    BekanntesProblem,
 }
 
 public enum InstallResult

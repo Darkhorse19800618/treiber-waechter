@@ -86,6 +86,7 @@ internal static class DryRun
                 log: Console.WriteLine)
             {
                 DryRun = true,
+                KnownProblems = KnownProblemDownload.Create(temp, Console.WriteLine),
             };
             Console.WriteLine(await engine.RunCycleAsync(manual: true, CancellationToken.None));
             return 0;

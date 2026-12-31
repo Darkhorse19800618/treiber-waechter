@@ -30,6 +30,8 @@ public sealed class UpdateEngine
     // Warum freigegebene oder fällige Installationen gerade warten (Akku, Vollbild …), sonst null.
     private volatile string? _deferredReason;
     private RunResultDto? _lastRun;
+    // Zuletzt geladene bekannte Probleme; null = seit dem Start noch nicht gelesen.
+    private IReadOnlyList<KnownProblem>? _problems;
 
     public UpdateEngine(
         IDeviceInventory inventory,
@@ -57,6 +59,9 @@ public sealed class UpdateEngine
 
     /// <summary>Testlauf: zeigt, was passieren würde, installiert aber nichts und ändert keinen Zustand.</summary>
     public bool DryRun { get; init; }
+
+    /// <summary>Bekannte Probleme von Treiberversionen (F19). Ohne Quelle gibt es keine Warnungen.</summary>
+    public IKnownProblemSource? KnownProblems { get; init; }
 
     public Settings Settings => _settings.Load().Normalized();
     public EngineState State => _state.Load();
@@ -182,10 +187,19 @@ public sealed class UpdateEngine
             }
         }
 
+        await LoadProblemsAsync(ct);
+        // Ein Paket gilt oft für mehrere Geräte und wird für alle auf einmal eingerichtet. Deshalb zählt ein Problem für das ganze Angebot.
+        var offerProblems = new Dictionary<string, ProblemNotice>(StringComparer.OrdinalIgnoreCase);
+        foreach (var o in offers)
+            if (devices.Where(d => d.Matches(o.HardwareId)).Select(d => ProblemOf(d, o.DriverVersion)).FirstOrDefault(p => p is not null) is { } notice)
+                offerProblems.TryAdd(o.Key, notice);
+
         _progress = 45;
         var conflicts = DetectExternalChanges(devices);
         var state = State;
         var approved = state.ApprovedOffers.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Eine Freigabe von vor der Warnung zählt nicht: Wer freigibt, muss das Problem gesehen haben.
+        approved.RemoveWhere(k => offerProblems.TryGetValue(k, out var p) && !state.AcknowledgedProblems.Contains($"{k}|{p.Id}"));
         var now = _time.GetUtcNow().UtcDateTime;
         var plan = new List<(DeviceInfo Device, DriverOffer Offer, UpdateDecision Decision)>();
         var dtos = new List<DeviceStatusDto>();
@@ -200,14 +214,22 @@ public sealed class UpdateEngine
         {
             var usable = offers.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)).ToList();
             var gaveUp = usable.Where(o => GaveUp(state, device, o)).ToList();
-            var offer = UpdatePlanner.PickBest(device, usable.Except(gaveUp), RankOf);
+            var candidates = usable.Except(gaveUp).ToList();
+            // Lieber eine etwas ältere Version ohne bekanntes Problem als die neueste mit einem.
+            var offer = UpdatePlanner.PickBest(device, candidates.Where(o => !offerProblems.ContainsKey(o.Key)), RankOf)
+                        ?? UpdatePlanner.PickBest(device, candidates, RankOf);
             var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved, firstSeen.GetValueOrDefault(offer.Key));
+            if (decision is { Kind: not DecisionKind.Uebersprungen } && !approved.Contains(offer!.Key) && offerProblems.ContainsKey(offer.Key))
+                decision = new(DecisionKind.BekanntesProblem,
+                    "Wird nicht automatisch installiert. Bitte entscheiden: „Jetzt installieren“ oder „Diese Version ausschließen“.");
             // Nie von selbst zurückwechseln, sonst tauschen Windows Update und Treiber-Wächter endlos hin und her.
             if (decision is { Kind: not DecisionKind.Uebersprungen } && !approved.Contains(offer!.Key) &&
                 conflicts.TryGetValue(device.InstanceId, out var conflict))
                 decision = new(DecisionKind.Konflikt, conflict.ConflictNote ?? "");
             if (offer is not null && decision is not null) plan.Add((device, offer, decision));
             var dto = ToDto(device, offer, decision, settings);
+            if (dto.OfferKey is { } shown) dto = dto with { OfferProblem = offerProblems.GetValueOrDefault(shown) };
+            AnnounceInstalledProblem(dto, settings);
             if (offer is null && dto.Note is null && UpdatePlanner.NewerButLessSpecific(device, offers) is { } blocked)
                 dto = dto with
                 {
@@ -218,7 +240,7 @@ public sealed class UpdateEngine
                 dto = dto with { Note = GaveUpNote(state, device, failedOffer) };
             // Der Konflikt bleibt sichtbar, auch wenn die Quelle die Version gerade nicht liefert.
             if (offer is null && dto.State == DeviceState.Aktuell && conflicts.TryGetValue(device.InstanceId, out var open))
-                dto = ShowConflict(dto, open) with { Note = open.ConflictNote + " (Die neuere Version war bei dieser Prüfung nicht verfügbar.)" };
+                dto = ShowConflict(device, dto, open) with { Note = open.ConflictNote + " (Die neuere Version war bei dieser Prüfung nicht verfügbar.)" };
             dtos.Add(dto);
         }
 
@@ -228,6 +250,7 @@ public sealed class UpdateEngine
         var failed = 0;
         var waiting = 0;
         var undecided = 0;
+        var problematic = 0;
         var changedMeanwhile = false;
         var restorePointDone = false;
         var deferred = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -258,6 +281,10 @@ public sealed class UpdateEngine
                     continue;
                 case DecisionKind.Konflikt:
                     undecided++;
+                    continue;
+                case DecisionKind.BekanntesProblem:
+                    problematic++;
+                    AnnounceOfferProblem(device, offer, offerProblems[offer.Key], decision);
                     continue;
                 case DecisionKind.Installieren:
                     break;
@@ -366,7 +393,7 @@ public sealed class UpdateEngine
             _status = _status with { Devices = _status.Devices.Select(d => deferred.Contains(d.InstanceId) ? d with { Note = note } : d).ToList() };
         }
 
-        var summary = (installed, failed, waiting + undecided, skipped) switch
+        var summary = (installed, failed, waiting + undecided + problematic, skipped) switch
         {
             (0, 0, 0, 0) => "Alle Treiber sind aktuell.",
             (0, 0, 0, _) => $"Alle Treiber sind aktuell. {skipped} angebotene Updates braucht Windows nicht.",
@@ -377,6 +404,7 @@ public sealed class UpdateEngine
                 skipped > 0 ? $"{skipped} nicht nötig" : null,
                 waiting > 0 ? (_deferredReason is { } why ? $"{waiting} wartend ({why.TrimEnd('.')})" : $"{waiting} wartend") : null,
                 undecided > 0 ? $"{undecided} mit Konflikt, bitte entscheiden" : null,
+                problematic > 0 ? $"{problematic} mit bekanntem Problem, bitte entscheiden" : null,
             }.Where(s => s is not null)) + ".",
         };
 
@@ -637,8 +665,15 @@ public sealed class UpdateEngine
         }
     }
 
-    public void Approve(string offerKey)
+    /// <param name="despiteProblem">Der Nutzer hat genau dieses Angebot gewählt und dabei die Warnung gesehen (nicht „Alle installieren“).</param>
+    public void Approve(string offerKey, bool despiteProblem = false)
     {
+        if (_status.Devices.FirstOrDefault(d => Same(d.OfferKey, offerKey) && d.OfferProblem is not null)?.OfferProblem is { } problem)
+        {
+            if (!despiteProblem) return;
+            var known = $"{offerKey}|{problem.Id}";
+            _state.Update(s => s with { AcknowledgedProblems = [.. s.AcknowledgedProblems.Where(k => k != known).TakeLast(199), known] });
+        }
         _state.Update(s => s with
         {
             ApprovedOffers = s.ApprovedOffers.Contains(offerKey) ? s.ApprovedOffers : [.. s.ApprovedOffers, offerKey],
@@ -686,7 +721,7 @@ public sealed class UpdateEngine
                     ? d with
                     {
                         State = d.State is DeviceState.Problem or DeviceState.KeinTreiber ? d.State : DeviceState.Aktuell,
-                        OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null,
+                        OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferProblem = null,
                         Note = $"Version {d.OfferVersion} ausgeschlossen, der installierte Treiber bleibt.",
                     }
                     : d).ToList(),
@@ -709,6 +744,7 @@ public sealed class UpdateEngine
     public async Task RefreshDevicesAsync(CancellationToken ct, bool ownChanges = false)
     {
         var devices = await _inventory.GetDevicesAsync(ct);
+        if (_problems is null) await LoadProblemsAsync(ct, online: false);
         var conflicts = DetectExternalChanges(devices, ownChanges);
         var settings = Settings;
         var previous = _status.Devices.ToDictionary(d => d.InstanceId, StringComparer.OrdinalIgnoreCase);
@@ -717,10 +753,10 @@ public sealed class UpdateEngine
             var dto = ToDto(d, null, null, settings);
             // Bekannte Angebote behalten, solange der Treiber sich nicht geändert hat.
             if (previous.TryGetValue(d.InstanceId, out var old) && old.OfferKey is not null && old.Version == dto.Version && dto.State == DeviceState.Aktuell)
-                dto = dto with { State = old.State, OfferKey = old.OfferKey, OfferTitle = old.OfferTitle, OfferVersion = old.OfferVersion, OfferDate = old.OfferDate, Note = old.Note };
+                dto = dto with { State = old.State, OfferKey = old.OfferKey, OfferTitle = old.OfferTitle, OfferVersion = old.OfferVersion, OfferDate = old.OfferDate, OfferProblem = old.OfferProblem, Note = old.Note };
             // Ein Konflikt ist auch ohne neue Suche entscheidbar (z. B. gleich nach dem Neustart).
             else if (dto.State == DeviceState.Aktuell && conflicts.TryGetValue(d.InstanceId, out var c))
-                dto = ShowConflict(dto, c);
+                dto = ShowConflict(d, dto, c);
             return dto;
         }).ToList();
         _status = _status with { Devices = dtos };
@@ -798,9 +834,10 @@ public sealed class UpdateEngine
         return result;
     }
 
-    private static DeviceStatusDto ShowConflict(DeviceStatusDto dto, InstalledRecord c) => dto with
+    private DeviceStatusDto ShowConflict(DeviceInfo device, DeviceStatusDto dto, InstalledRecord c) => dto with
     {
         State = DeviceState.Konflikt, OfferKey = c.OfferKey, OfferTitle = $"Version {c.Version}", OfferVersion = c.Version, OfferDate = c.Date, Note = c.ConflictNote,
+        OfferProblem = ProblemOf(device, c.Version),
     };
 
     private string WhoChanged(InstalledRecord record, string current)
@@ -864,6 +901,61 @@ public sealed class UpdateEngine
         _state.Update(s => s with { AnnouncedOffers = [.. s.AnnouncedOffers.TakeLast(499), offer.Key] });
     }
 
+    private async Task LoadProblemsAsync(CancellationToken ct, bool online = true)
+    {
+        if (KnownProblems is null) return;
+        try
+        {
+            _problems = await KnownProblems.LoadAsync(online, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // Die Warnungen sind eine Zugabe: Ohne sie gelten Wartezeit, Sicherung und Erfolgskontrolle wie bisher.
+            _log($"Liste bekannter Probleme: FEHLER, {ex.Message}");
+            _history.Add(new HistoryEntry
+            {
+                Time = _time.GetUtcNow().UtcDateTime,
+                Kind = HistoryKind.Hinweis,
+                Message = $"Die Liste bekannter Treiberprobleme ist gerade nicht abrufbar, diesmal ohne Warnungen geprüft: {ex.Message}",
+            });
+        }
+    }
+
+    private ProblemNotice? ProblemOf(DeviceInfo device, string? version) =>
+        _problems?.FirstOrDefault(p => p.Affects(device, version)) is { } p ? ProblemNotice.From(p) : null;
+
+    /// <summary>Merkt sich eine Meldung und sagt, ob sie neu ist.</summary>
+    private bool FirstTime(string key)
+    {
+        if (State.AnnouncedOffers.Contains(key)) return false;
+        _state.Update(s => s with { AnnouncedOffers = [.. s.AnnouncedOffers.TakeLast(499), key] });
+        return true;
+    }
+
+    private void AnnounceOfferProblem(DeviceInfo device, DriverOffer offer, ProblemNotice problem, UpdateDecision decision)
+    {
+        if (FirstTime($"{offer.Key}|{problem.Id}"))
+            _history.Add(Entry(HistoryKind.Hinweis, device, offer, $"Neuer Treiber mit bekanntem Problem: {problem.Text} {decision.Reason}"));
+    }
+
+    private void AnnounceInstalledProblem(DeviceStatusDto device, Settings settings)
+    {
+        if (device.InstalledProblem is not { } problem || DryRun || settings.IsDeviceExcluded(device.InstanceId)) return;
+        // Wer den Treiber trotz Warnung selbst freigegeben hat, weiß es schon.
+        if (State.AcknowledgedProblems.Any(k => k.EndsWith("|" + problem.Id, StringComparison.Ordinal))) return;
+        if (!FirstTime($"installiert:{device.InstanceId}|{device.Version}|{problem.Id}")) return;
+        _history.Add(new HistoryEntry
+        {
+            Time = _time.GetUtcNow().UtcDateTime,
+            Kind = HistoryKind.Hinweis,
+            DeviceName = device.Name,
+            InstanceId = device.InstanceId,
+            NewVersion = device.Version,
+            Message = $"Zum installierten Treiber ist ein Problem bekannt: {problem.Text} Läuft alles normal, ist nichts zu tun. " +
+                      "Sonst lässt sich unter „Sicherungen“ die vorherige Version zurückholen, falls dort eine liegt.",
+        });
+    }
+
     private void ExcludeOffer(DeviceInfo device, string offerKey, string? version, string reason)
     {
         CloseConflict(device.InstanceId);
@@ -889,7 +981,7 @@ public sealed class UpdateEngine
         _status = _status with
         {
             Devices = _status.Devices.Select(d => Same(d.InstanceId, device.InstanceId) && d.OfferKey == offerKey
-                ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, Note = $"Version {version} nicht übernommen: {reason}" }
+                ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferProblem = null, Note = $"Version {version} nicht übernommen: {reason}" }
                 : d).ToList(),
         };
     }
@@ -971,7 +1063,7 @@ public sealed class UpdateEngine
         {
             Devices = _status.Devices.Select(d => Same(d.InstanceId, device.InstanceId)
                 ? GaveUp(state, device, offer)
-                    ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, Note = note }
+                    ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferProblem = null, Note = note }
                     : d with { Note = note }
                 : d).ToList(),
         };
@@ -1023,6 +1115,7 @@ public sealed class UpdateEngine
         Version = d.Driver?.Version,
         DriverDate = d.Driver?.Date,
         Provider = d.Driver?.Provider,
+        InstalledProblem = ProblemOf(d, d.Driver?.Version),
         State = UpdatePlanner.StateFor(d, decision?.Kind == DecisionKind.Uebersprungen ? null : decision, settings),
         OfferKey = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Key,
         OfferTitle = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Title,

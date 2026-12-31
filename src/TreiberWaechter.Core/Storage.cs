@@ -169,6 +169,8 @@ public sealed record EngineState
     public List<PendingVerification> PendingVerifications { get; init; } = [];
     /// <summary>Vom Nutzer freigegebene Angebote (Quelle:ID).</summary>
     public List<string> ApprovedOffers { get; init; } = [];
+    /// <summary>Bekannte Probleme, trotz derer der Nutzer ein Angebot freigegeben hat („Quelle:ID|Problem“).</summary>
+    public List<string> AcknowledgedProblems { get; init; } = [];
     /// <summary>Bereits im Verlauf als „gefunden“ gemeldete Angebote, damit nichts doppelt gemeldet wird.</summary>
     public List<string> AnnouncedOffers { get; init; } = [];
     /// <summary>Zahl der fehlgeschlagenen Installationen je Angebot. Ab 3 Versuchen wird nicht mehr versucht.</summary>

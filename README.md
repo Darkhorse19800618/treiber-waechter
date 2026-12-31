@@ -46,14 +46,26 @@ Update oder ein anderes Programm danach eine ältere Version ein, zeigt das Ger�
 wechselt von selbst zurück (`DriverConflicts`). Neuere oder genauer passende Treiber von Windows bleiben ohne Rückfrage.
 Solange Windows Update selbst installiert, warten eigene Installationen.
 
+## Bekannte Probleme (F19)
+
+`pruefdienst/probleme.json` nennt Treiberversionen mit ernsten bekannten Problemen (Abstürze, Bluescreens, Geräteausfall). Der Ablauf
+„Problemliste“ signiert die Datei und legt sie in den Zweig `probleme`; die PCs lesen sie bei jeder Prüfung, ohne neue
+Programmversion. Ein betroffenes Update wird nie automatisch installiert, auch nicht über „Alle installieren“: Das Gerät zeigt
+„Bekanntes Problem, bitte entscheiden“. Gibt es eine neuere Version ohne Problem, wird diese genommen. Betrifft das Problem den schon
+installierten Treiber, gibt es einmal einen Hinweis.
+
+Neuer Eintrag: Versionen so, wie Windows sie zeigt (NVIDIA 595.59 = `32.0.15.9559`), `hardwareIds` als Anfang der betroffenen
+Kennungen, `url` als Beleg. `confirmed` nur auf `true`, wenn Hersteller oder Microsoft das Problem bestätigen. Optional `fixedIn`,
+`minOsBuild` und `maxOsBuild`.
+
 ## Stand gegenüber dem Lastenheft
 
-Umgesetzt: F01–F16 und F17 (Export), F20, N01, N02 (Sperrliste: `DriverBlocklist`, Prüfdienst und PC-Herstellerpakete), N03, N04, N05, N06, N08, N09, N10, N12.
+Umgesetzt: F01–F16 und F17 (Export), F19, F20, N01, N02 (Sperrliste: `DriverBlocklist`, Prüfdienst und PC-Herstellerpakete), N03, N04, N05, N06, N08, N09, N10, N12.
 
 Noch offen:
 
 - **N11** nur teilweise: Hersteller in der Treiberliste lassen sich ohne neue Programmversion ergänzen, eigene Kataloge von PC-Herstellern nicht.
-- **F18/F19** Beta-Treiber und Problemhinweise.
+- **F18** Beta-Treiber.
 - Digitale Signatur des Programms (SmartScreen). Das Setup-Programm gibt es seit 0.9.0.
 - **N07** auf Pascals PCs nachmessen. Auf dem Windows-Rechner von GitHub prüft der Ablauf „Verbrauch“ die Grenzwerte
   (30.12.2026: Dienst und Symbol zusammen 0,05 % CPU, 13 bis 17 MB; vorher 121 MB).
