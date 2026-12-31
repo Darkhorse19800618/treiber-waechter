@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
+      - run: sudo apt-get update -q && sudo apt-get install -yq nsis
       - run: bash tests/selbstupdate/bauen.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -37,3 +38,16 @@ jobs:
           path: e2e
       - shell: pwsh
         run: ./tests/selbstupdate/test.ps1 -Pakete e2e
+
+  setup:
+    needs: bauen
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: selbstupdate-pakete
+          path: e2e
+      - shell: pwsh
+        run: ./tests/setup/test.ps1 -Pakete e2e

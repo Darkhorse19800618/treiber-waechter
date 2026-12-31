@@ -20,6 +20,9 @@ Zuerst ausprobieren, ohne etwas zu verändern
 
 Installieren
 ------------
+Am einfachsten mit "TreiberWaechter-Setup.exe" von
+https://github.com/Darkhorse19800618/treiber-waechter/releases/latest
+Aus dieser ZIP-Datei geht es so:
 1. "Installieren.cmd" doppelklicken und die Administrator-Abfrage bestätigen.
 2. Das Programm wird nach "C:\Program Files\TreiberWaechter" kopiert, der
    Hintergrunddienst eingerichtet und der Computerschutz für Laufwerk C:
@@ -46,7 +49,7 @@ Notfalls: Windows-Suche "Wiederherstellungspunkt erstellen" > "Systemwiederherst
 
 Entfernen
 ---------
-"Deinstallieren.cmd" oder Windows-Einstellungen > Apps > "Treiber-Wächter".
+Windows-Einstellungen > Apps > "Treiber-Wächter" oder "Deinstallieren.cmd".
 Installierte Treiber bleiben erhalten.
 
 Wo liegen die Daten?

@@ -56,6 +56,7 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
+      - run: sudo apt-get update -q && sudo apt-get install -yq nsis
       - name: Bauen und testen
         run: ./build.sh
       - name: Signieren
@@ -65,7 +66,7 @@ jobs:
           mkdir ausgabe
           dotnet run --project veroeffentlichung/TreiberWaechter.Veroeffentlichen -c Release -- "artifacts/TreiberWaechter-$VERSION.zip" "$VERSION" ausgabe/programm.json
       - name: Paket hochladen
-        run: gh release create "v$VERSION" "artifacts/TreiberWaechter-$VERSION.zip" --target "$GITHUB_SHA" --title "Treiber-Wächter $VERSION" --notes "Treiber-Wächter ab 0.6.0 richtet diese Version von selbst ein. Zum ersten Einrichten die ZIP-Datei entpacken und Installieren.cmd starten."
+        run: gh release create "v$VERSION" "artifacts/TreiberWaechter-$VERSION.zip" artifacts/TreiberWaechter-Setup.exe --target "$GITHUB_SHA" --title "Treiber-Wächter $VERSION" --notes "Treiber-Wächter ab 0.6.0 richtet diese Version von selbst ein. Zum ersten Einrichten TreiberWaechter-Setup.exe herunterladen und starten."
       - name: Version freigeben
         # Erst jetzt sehen die PCs die neue Version.
         run: |

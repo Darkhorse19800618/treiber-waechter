@@ -2,11 +2,13 @@
 # Installiert das Programm nach "C:\Program Files\TreiberWaechter", richtet den Hintergrunddienst ein,
 # schaltet den Computerschutz (Wiederherstellungspunkte) für das Systemlaufwerk ein und startet das Symbol im Infobereich.
 #Requires -Version 5.1
+# -Still: aufgerufen vom Setup-Programm, ohne Rückfragen. Der Grund eines Fehlers steht danach in -Fehlerdatei.
+param([switch]$Still, [string]$Fehlerdatei)
 $ErrorActionPreference = 'Stop'
 
 $istAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $istAdmin) {
+if (-not $istAdmin -and -not $Still) {
     # Einmalig nach Administratorrechten fragen.
     Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
     exit
@@ -31,10 +33,16 @@ try {
     if (-not (Test-Path (Join-Path $quelle 'TreiberWaechter.Dienst.exe'))) { throw "Programmdateien nicht gefunden in $quelle." }
 
     $dienst = Get-Service -Name $dienstName -ErrorAction SilentlyContinue
+    if (Get-Process -Name 'TreiberWaechter.Dienst' -ErrorAction SilentlyContinue | Where-Object Path -like "$ziel-Update\*") {
+        throw 'Treiber-Wächter aktualisiert sich gerade selbst. Bitte in ein paar Minuten noch einmal versuchen.'
+    }
     if ($dienst) {
         Schritt 'Vorhandene Version wird angehalten'
         Get-Process -Name 'TreiberWaechter' -ErrorAction SilentlyContinue | Stop-Process -Force
         if ($dienst.Status -ne 'Stopped') { Stop-Service -Name $dienstName -Force; $dienst.WaitForStatus('Stopped', '00:01:00') }
+        # Der Dienst meldet „angehalten“ kurz vor dem Ende seines Prozesses; bis dahin sind die Dateien gesperrt.
+        Get-Process -Name 'TreiberWaechter', 'TreiberWaechter.Dienst' -ErrorAction SilentlyContinue |
+            Where-Object Path -like "$ziel\*" | Wait-Process -Timeout 30
     }
 
     Schritt "Dateien werden nach $ziel kopiert"
@@ -85,16 +93,20 @@ try {
     Set-ItemProperty -Path $uninstallKey -Name Publisher -Value 'Treiber-Wächter'
     Set-ItemProperty -Path $uninstallKey -Name InstallLocation -Value $ziel
     Set-ItemProperty -Path $uninstallKey -Name DisplayIcon -Value (Join-Path $ziel 'TreiberWaechter.exe')
-    Set-ItemProperty -Path $uninstallKey -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$ziel\setup\uninstall.ps1`""
+    $entferner = "`"$ziel\setup\Deinstallieren.exe`""
+    Set-ItemProperty -Path $uninstallKey -Name UninstallString -Value $entferner
+    Set-ItemProperty -Path $uninstallKey -Name QuietUninstallString -Value "$entferner /S"
     Set-ItemProperty -Path $uninstallKey -Name NoModify -Value 1 -Type DWord
     Set-ItemProperty -Path $uninstallKey -Name NoRepair -Value 1 -Type DWord
 
     Schritt 'Dienst wird gestartet'
     Start-Service -Name $dienstName
 
-    Schritt 'Treiber-Wächter wird geöffnet'
-    # Über den Explorer starten, damit die Oberfläche ohne Administratorrechte läuft.
-    Start-Process explorer.exe -ArgumentList "`"$ziel\TreiberWaechter.exe`""
+    if (-not $Still) {
+        Schritt 'Treiber-Wächter wird geöffnet'
+        # Über den Explorer starten, damit die Oberfläche ohne Administratorrechte läuft.
+        Start-Process explorer.exe -ArgumentList "`"$ziel\TreiberWaechter.exe`""
+    }
 
     Write-Host ''
     Write-Host 'Fertig. Treiber-Wächter läuft jetzt im Hintergrund (Symbol unten rechts im Infobereich).' -ForegroundColor Green
@@ -103,6 +115,11 @@ try {
 catch {
     Write-Host ''
     Write-Host "Die Einrichtung ist fehlgeschlagen: $($_.Exception.Message)" -ForegroundColor Red
+    # Eine vorhandene Version soll nach einem Fehlschlag weiterlaufen.
+    if ($dienst) { Start-Service -Name $dienstName -ErrorAction SilentlyContinue }
+    if ($Fehlerdatei) { Set-Content -Path $Fehlerdatei -Value $_.Exception.Message -Encoding Unicode }
+    if ($Still) { exit 1 }
 }
+if ($Still) { exit 0 }
 Write-Host ''
 Read-Host 'Zum Schließen Enter drücken'

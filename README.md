@@ -3,6 +3,12 @@
 Windows-Programm, das Gerätetreiber im Hintergrund aktuell hält. Grundlage ist das
 [Lastenheft](https://claude.ai/artifact/3mZR5oCKSzKVYReuL1Z4zU).
 
+## Herunterladen
+
+[TreiberWaechter-Setup.exe](https://github.com/Darkhorse19800618/treiber-waechter/releases/latest/download/TreiberWaechter-Setup.exe)
+für Windows 11 und Windows 10 22H2. Das Setup ist noch nicht digital signiert, deshalb warnt Windows beim Start:
+„Weitere Informationen“, dann „Trotzdem ausführen“.
+
 ## Treiberquellen
 
 | Quelle | Wer sucht | Umfang |
@@ -28,6 +34,7 @@ Acer war nicht erreichbar, der Fujitsu-Katalog enthält nur Server.
 | `src/TreiberWaechter.App` | Oberfläche ohne Adminrechte: Symbol im Infobereich, Benachrichtigungen, Fenster mit Geräten, Verlauf, Sicherungen, Einstellungen. |
 | `tests/TreiberWaechter.Core.Tests` | Tests der Kernlogik. |
 | `installer/` | Einrichtungs- und Deinstallationsskript, Testlauf, Anleitung. |
+| `setup/` | Setup-Programm und `Deinstallieren.exe` (NSIS). Beide rufen die Skripte aus `installer/setup` auf. |
 
 Ablauf eines Updates: erkennen → suchen → prüfen → sichern (Treiberpaket und Wiederherstellungspunkt) →
 installieren → kontrollieren. Läuft das Gerät danach nicht, wird automatisch zurückgesetzt und die Version gesperrt.
@@ -47,7 +54,7 @@ Noch offen:
 
 - **N11** nur teilweise: Hersteller in der Treiberliste lassen sich ohne neue Programmversion ergänzen, eigene Kataloge von PC-Herstellern nicht.
 - **F18/F19** Beta-Treiber und Problemhinweise.
-- Richtiger Installer (MSI oder Inno Setup) und digitale Signatur des Programms (SmartScreen).
+- Digitale Signatur des Programms (SmartScreen). Das Setup-Programm gibt es seit 0.9.0.
 - **N07** auf Pascals PCs nachmessen. Auf dem Windows-Rechner von GitHub prüft der Ablauf „Verbrauch“ die Grenzwerte
   (30.12.2026: Dienst und Symbol zusammen 0,05 % CPU, 13 bis 17 MB; vorher 121 MB).
 
@@ -64,10 +71,11 @@ richten alle PCs die Version von selbst ein.
 
 ## Bauen
 
-Benötigt das .NET 10 SDK (Linux oder Windows).
+Benötigt Linux mit .NET 10 SDK, `zip` und NSIS (`apt install nsis`).
 
 ```
 ./build.sh
 ```
 
-Ergebnis: `artifacts/TreiberWaechter-<Version>.zip` mit eigenständiger Laufzeit (kein .NET auf dem Ziel-PC nötig).
+Ergebnis: `artifacts/TreiberWaechter-Setup.exe` zum Weitergeben und `artifacts/TreiberWaechter-<Version>.zip` für die
+Selbstaktualisierung und den Testlauf, beide mit eigenständiger Laufzeit (kein .NET auf dem Ziel-PC nötig).
