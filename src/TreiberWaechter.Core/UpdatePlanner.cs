@@ -105,6 +105,7 @@ public static class UpdatePlanner
             DecisionKind.Installieren or DecisionKind.NurMelden => DeviceState.UpdateVerfuegbar,
             DecisionKind.FreigabeNoetig => DeviceState.FreigabeNoetig,
             DecisionKind.Zurueckgehalten => DeviceState.Wartezeit,
+            DecisionKind.Konflikt => DeviceState.Konflikt,
             _ => DeviceState.Aktuell,
         };
     }

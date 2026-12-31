@@ -21,6 +21,7 @@ internal static class Texts
         DeviceState.Problem => "Problem",
         DeviceState.KeinTreiber => "Kein Treiber",
         DeviceState.Ausgeschlossen => "Ausgeschlossen",
+        DeviceState.Konflikt => "Konflikt, bitte entscheiden",
         _ => s.ToString(),
     };
 
@@ -30,6 +31,7 @@ internal static class Texts
         DeviceState.Problem or DeviceState.KeinTreiber => Color.FromArgb(180, 30, 30),
         DeviceState.Wartezeit => Color.FromArgb(120, 90, 0),
         DeviceState.Ausgeschlossen => Color.Gray,
+        DeviceState.Konflikt => Color.FromArgb(170, 80, 0),
         _ => SystemColors.WindowText,
     };
 

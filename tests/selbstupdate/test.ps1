@@ -32,6 +32,8 @@ try {
     Warte 'Oberfläche läuft' { Oberflaeche } 30
 
     $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', "`"$Pakete`"" -PassThru -WindowStyle Hidden
+    # Sonst fragt der Dienst manchmal, bevor der Webserver lauscht, und versucht es erst viel später wieder.
+    Warte 'Webserver läuft' { try { (Invoke-WebRequest 'http://127.0.0.1:8765/' -TimeoutSec 5).StatusCode -eq 200 } catch { $false } } 60
 
     Write-Host '--- Gefälschte Beschreibung wird abgelehnt'
     $gut = Get-Content "$Pakete/v0.0.2/programm.json" -Raw | ConvertFrom-Json
@@ -63,6 +65,15 @@ try {
     Frage 'programm-aktualisieren' | Out-Null
     Warte 'Zwischendateien gelöscht' { -not (Test-Path "$ziel-Update") } 60
     Write-Host 'Alles bestanden.' -ForegroundColor Green
+}
+catch {
+    # Was macht der Dienst gerade? Ohne das lässt sich ein seltener Hänger hinterher nicht erklären.
+    Write-Host '--- Zustand beim Fehler'
+    try { $d = (Frage 'status').data; Write-Host "Version $($d.serviceVersion), beschäftigt $($d.isBusy), Tätigkeit '$($d.activity)', Meldung '$($d.programUpdateMessage)', Geräte $($d.devices.Count)" } catch { Write-Host "Dienst antwortet nicht: $_" }
+    if ($server) { Write-Host "Webserver beendet: $($server.HasExited)"; try { Write-Host "Webserver antwortet: $((Invoke-WebRequest 'http://127.0.0.1:8765/programm.json' -TimeoutSec 10).StatusCode)" } catch { Write-Host "Webserver: $_" } }
+    $p = Get-Process TreiberWaechter.Dienst -ErrorAction SilentlyContinue
+    if ($p) { dotnet tool install -g dotnet-stack | Out-Null; & "$env:USERPROFILE\.dotnet\tools\dotnet-stack.exe" report -p $p[0].Id }
+    throw
 }
 finally {
     Write-Host '--- programm-update.log'

@@ -12,6 +12,8 @@ public sealed record SystemSnapshot
     public double CpuLoadPercent { get; init; }
     /// <summary>Der Nutzer spielt, schaut Vollbild oder präsentiert (meldet die Infobereich-App).</summary>
     public bool UserBusy { get; init; }
+    /// <summary>Windows installiert gerade selbst Updates.</summary>
+    public bool WindowsUpdateBusy { get; init; }
 }
 
 public static class ConditionsGuard
@@ -40,6 +42,8 @@ public static class ConditionsGuard
                 ? "Akkubetrieb."
                 : $"Akkubetrieb mit weniger als {settings.MinBatteryPercentForInstall} % Akku.");
         if (s.UserBusy) return (false, "Vollbild, Spiel oder Präsentation läuft.");
+        // Nie gleichzeitig mit Windows Update: sonst gewinnt zufällig, wer zuletzt fertig wird.
+        if (s.WindowsUpdateBusy) return (false, "Windows Update installiert gerade etwas.");
         return (true, "");
     }
 }

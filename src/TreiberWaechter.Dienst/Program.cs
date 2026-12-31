@@ -42,6 +42,7 @@ builder.Services.AddSingleton(sp =>
         log: Log)
     {
         BootTimeUtc = WindowsSystemConditions.BootTimeUtc,
+        InstalledByWindowsUpdate = WindowsUpdateActivity.Installed,
     };
 });
 builder.Services.AddSingleton<SelfUpdater>();

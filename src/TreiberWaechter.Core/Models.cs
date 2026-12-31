@@ -75,6 +75,8 @@ public enum DecisionKind
     NurMelden,
     Zurueckgehalten,
     Uebersprungen,
+    /// <summary>Windows Update oder ein anderes Programm hat diese Version wieder ersetzt; der Nutzer entscheidet.</summary>
+    Konflikt,
 }
 
 public sealed record UpdateDecision(DecisionKind Kind, string Reason, DateTime? HeldUntil = null);
@@ -89,6 +91,8 @@ public enum DeviceState
     Problem,
     KeinTreiber,
     Ausgeschlossen,
+    /// <summary>Ein anderer hat den installierten Treiber gegen einen älteren getauscht.</summary>
+    Konflikt,
 }
 
 public enum InstallResult

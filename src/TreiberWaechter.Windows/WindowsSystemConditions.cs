@@ -30,6 +30,7 @@ public sealed partial class WindowsSystemConditions : ISystemConditions
             IsMeteredConnection = IsMetered(),
             CpuLoadPercent = CpuLoad(),
             UserBusy = _busy && DateTime.UtcNow - _busyReportedAt < BusyReportValidity,
+            WindowsUpdateBusy = WindowsUpdateActivity.IsInstalling(),
         };
     }
 

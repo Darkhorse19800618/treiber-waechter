@@ -9,6 +9,11 @@
     <RootNamespace>TreiberWaechter.App</RootNamespace>
     <AssemblyName>TreiberWaechter</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- Hintergrundprogramm: wenig Speicher ist wichtiger als höchste Geschwindigkeit. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <!-- Vorab übersetzter Code liegt in der Datei statt im Arbeitsspeicher. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>

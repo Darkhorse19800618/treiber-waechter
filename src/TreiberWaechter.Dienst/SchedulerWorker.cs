@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using TreiberWaechter.Core;
 using TreiberWaechter.Windows;
 
@@ -37,7 +38,7 @@ public sealed class CheckTrigger
 }
 
 /// <summary>Zeitplan (F04): Prüfung nach Intervall, zusätzlich manuell auslösbar.</summary>
-public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, SelfUpdater updater, ILogger<SchedulerWorker> logger) : BackgroundService
+public sealed partial class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, SelfUpdater updater, ILogger<SchedulerWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(15);
@@ -57,25 +58,54 @@ public sealed class SchedulerWorker(UpdateEngine engine, CheckTrigger trigger, S
         await Safe(() => { updater.Reconcile(); return Task.CompletedTask; }, "Selbstaktualisierung auswerten");
         await Safe(() => engine.RefreshDevicesAsync(stoppingToken), "Geräte einlesen");
         await Safe(() => engine.VerifyPendingAsync(stoppingToken), "Kontrolle nach Neustart");
+        ReleaseMemory();
 
         // Den Systemstart nicht ausbremsen. Ein Klick auf „Jetzt prüfen“ verkürzt die Wartezeit.
         var (manual, program) = await trigger.WaitAsync(StartupDelay, stoppingToken);
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            var worked = program;
             if (program) await Safe(() => updater.RunAsync(manual: true, stoppingToken), "Selbstaktualisierung");
 
             // Wartende Installationen (Akku, Vollbild, hohe Last) starten von selbst, sobald es wieder passt.
             var resume = engine.InstallsDeferred && engine.CanInstallNow();
             if (manual || resume || engine.IsCheckDue())
+            {
+                worked = true;
                 await Safe(() => engine.RunCycleAsync(manual, stoppingToken), "Prüflauf");
+            }
 
             // Nach einer Prüfung von Hand erst beim nächsten Takt, damit das Ergebnis im Fenster stehen bleibt.
-            if (!manual && updater.IsDue()) await Safe(() => updater.RunAsync(manual: false, stoppingToken), "Selbstaktualisierung");
+            if (!manual && updater.IsDue())
+            {
+                worked = true;
+                await Safe(() => updater.RunAsync(manual: false, stoppingToken), "Selbstaktualisierung");
+            }
+
+            // Eine Prüfung liest große Listen; danach den Speicher an Windows zurückgeben, statt ihn einen Tag lang zu halten.
+            if (worked) ReleaseMemory();
 
             (manual, program) = await trigger.WaitAsync(engine.InstallsDeferred ? DeferredPollInterval : PollInterval, stoppingToken);
         }
     }
+
+    private static void ReleaseMemory()
+    {
+        // Zweimal: Objekte mit Finalizer (COM, WMI, Netzwerk) werden erst nach dem ersten Durchgang frei.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        // Bis zur nächsten Prüfung vergehen Stunden: Was dafür geladen wurde, muss nicht so lange im RAM liegen.
+        SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1);
+    }
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetCurrentProcess();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetProcessWorkingSetSize(nint process, nint minimum, nint maximum);
 
     private async Task Safe(Func<Task> action, string what)
     {

@@ -75,6 +75,9 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
                           : UpdatePlanner.InstalledMatchesMoreSpecifically(device, offer) ? " -> neuer, aber der installierte Treiber ist genau für dieses Gerät gemacht; Windows behält ihn, bleibt"
                           : " -> neuer"));
         }
+        // Für die Installation genügen die passenden Einträge. Die ganze Liste belegt sonst bis zur nächsten Prüfung viele MB.
+        var needed = offers.Select(o => o.OfferId).ToHashSet();
+        _catalog = _catalog with { Entries = _catalog.Entries.Where(e => needed.Contains(e.Id)).ToList() };
         return offers;
     }
 
@@ -86,7 +89,7 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
             var signature = Convert.FromBase64String((await _http.GetStringAsync(_catalogUrl + ".sig", ct)).Trim());
             var catalog = CatalogSignature.Verify(bytes, signature, _publicKeyPem, DateTime.UtcNow);
             Directory.CreateDirectory(_workRoot);
-            AtomicFile.WriteAllText(CachePath, System.Text.Encoding.UTF8.GetString(bytes));
+            AtomicFile.WriteAllBytes(CachePath, bytes);
             File.WriteAllText(CachePath + ".sig", Convert.ToBase64String(signature));
             return catalog;
         }

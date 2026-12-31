@@ -27,8 +27,14 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
     /// <summary>Wie pnputil: ein Paket aktualisiert alle Geräte, für die es gilt.</summary>
     public bool UpdatesAllDevicesOfPackage { get; set; }
 
-    public Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct) =>
-        ThrowOnSearch ? throw new InvalidOperationException("Dienst nicht erreichbar") : Task.FromResult<IReadOnlyList<DriverOffer>>(Offers.ToList());
+    /// <summary>Was während der Suche nebenher passiert.</summary>
+    public Action? OnSearch { get; set; }
+
+    public Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct)
+    {
+        OnSearch?.Invoke();
+        return ThrowOnSearch ? throw new InvalidOperationException("Dienst nicht erreichbar") : Task.FromResult<IReadOnlyList<DriverOffer>>(Offers.ToList());
+    }
 
     public Task<InstallOutcome> InstallAsync(DriverOffer offer, CancellationToken ct)
     {
@@ -487,5 +493,172 @@ public sealed class EngineTests : IDisposable
         Assert.Single(_source.Installed);
         Assert.Contains(History, h => h.Kind == HistoryKind.Fehlgeschlagen && h.Message.Contains("bisherigen behalten"));
         Assert.DoesNotContain(History, h => h.Kind == HistoryKind.Installiert);
+    }
+
+    // ---- Konflikte mit Windows Update ----
+
+    private void SetDriver(string version, string? matched = null, DateTime? date = null)
+    {
+        var i = _inventory.Devices.FindIndex(d => d.InstanceId == "PCI\\GPU");
+        _inventory.Devices[i] = _inventory.Devices[i] with
+        {
+            Driver = new InstalledDriver { Version = version, Date = date ?? new DateTime(2026, 5, 1), IsSigned = true, InfName = "oem50.inf", MatchedHardwareId = matched },
+        };
+    }
+
+    private DeviceStatusDto GpuStatus => _engine.Status.Devices.Single(d => d.InstanceId == "PCI\\GPU");
+    private Task Cycle() => _engine.RunCycleAsync(manual: false, CancellationToken.None);
+
+    [Fact]
+    public async Task Older_driver_from_windows_update_is_a_conflict_and_not_reverted_automatically()
+    {
+        await Cycle();
+        SetDriver("1.5.0.0");
+
+        await Cycle();
+        await Cycle();
+
+        Assert.Single(_source.Installed);
+        Assert.Equal("1.5.0.0", Gpu.Driver!.Version);
+        Assert.Equal(DeviceState.Konflikt, GpuStatus.State);
+        Assert.Equal("wu:U1", GpuStatus.OfferKey);
+        Assert.Single(History, h => h.Kind == HistoryKind.Hinweis && h.Message.Contains("bitte entscheiden", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("1 mit Konflikt", _engine.Status.LastCheckResult);
+    }
+
+    [Fact]
+    public async Task User_can_bring_back_the_newer_driver_and_is_asked_again_if_it_is_replaced_again()
+    {
+        await Cycle();
+        SetDriver("1.5.0.0");
+        await Cycle();
+
+        _engine.Approve("wu:U1");
+        await Cycle();
+        Assert.Equal("2.0.0.0", Gpu.Driver!.Version);
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+
+        SetDriver("1.5.0.0");
+        await Cycle();
+        Assert.Equal(DeviceState.Konflikt, GpuStatus.State);
+        Assert.Equal(2, History.Count(h => h.Kind == HistoryKind.Hinweis));
+    }
+
+    [Fact]
+    public async Task User_can_keep_the_windows_version_but_later_versions_still_come()
+    {
+        await Cycle();
+        SetDriver("1.5.0.0");
+        await Cycle();
+
+        _engine.Exclude("PCI\\GPU", "wu:U1");
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+        await Cycle();
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+        Assert.Single(_source.Installed);
+
+        _source.Offers.Add(_source.Offers[0] with { OfferId = "U2", DriverVersion = "3.0.0.0" });
+        _state.Update(s => s with { FirstSeenOffers = new(s.FirstSeenOffers) { ["wu:U2"] = Now.UtcDateTime.AddDays(-30) } });
+        await Cycle();
+        Assert.Equal("3.0.0.0", Gpu.Driver!.Version);
+    }
+
+    [Fact]
+    public async Task Conflict_is_shown_after_service_start_without_a_new_search_and_names_windows_update()
+    {
+        await Cycle();
+        SetDriver("1.5.0.0");
+        var restarted = new UpdateEngine(_inventory, [_source], _backup, _conditions, _settings, _state, _history, _time, TimeSpan.Zero)
+        {
+            InstalledByWindowsUpdate = (version, _) => version == "1.5.0.0",
+        };
+
+        await restarted.RefreshDevicesAsync(CancellationToken.None);
+
+        var gpu = restarted.Status.Devices.Single(d => d.InstanceId == "PCI\\GPU");
+        Assert.Equal(DeviceState.Konflikt, gpu.State);
+        Assert.Equal("2.0.0.0", gpu.OfferVersion);
+        Assert.StartsWith("Windows Update hat", gpu.Note);
+    }
+
+    [Fact]
+    public async Task Newer_or_better_matching_driver_from_windows_is_no_conflict()
+    {
+        await Cycle();
+        SetDriver("2.5.0.0", date: new DateTime(2026, 12, 1));
+        await Cycle();
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+        Assert.Empty(_state.Load().InstalledDrivers);
+        Assert.DoesNotContain(History, h => h.Kind == HistoryKind.Hinweis);
+
+        var device = Gpu with { HardwareIds = ["HW_GPU&SUBSYS_1", "HW_GPU"], Driver = Gpu.Driver! with { Version = "1.5.0.0", MatchedHardwareId = "HW_GPU&SUBSYS_1" } };
+        var ours = new InstalledRecord { InstanceId = device.InstanceId, OfferKey = "x:1", Version = "2.0.0.0", MatchedHardwareId = "HW_GPU" };
+        Assert.Equal(ExternalChange.Abgeloest, DriverConflicts.Classify(ours, device));
+        Assert.Equal(ExternalChange.Konflikt, DriverConflicts.Classify(ours with { MatchedHardwareId = "HW_GPU&SUBSYS_1" }, device));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Conflict_ends_when_windows_refuses_the_newer_driver(bool rejectedByPnputil)
+    {
+        await Cycle();
+        SetDriver("1.5.0.0");
+        await Cycle();
+        if (rejectedByPnputil) { _source.NextResult = InstallResult.Fehlgeschlagen; _source.NotApplicable = true; }
+        else _source.KeepOldDriver = true;
+
+        _engine.Approve("wu:U1");
+        await Cycle();
+        await Cycle();
+
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+        Assert.Equal(2, _source.Installed.Count);
+    }
+
+    [Fact]
+    public async Task Own_rollback_is_no_conflict()
+    {
+        await Cycle();
+        await _engine.RollbackAsync(_state.Load().Backups.Single().BackupId, CancellationToken.None);
+        await Cycle();
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+        Assert.Equal("1.0.0.0", Gpu.Driver!.Version);
+        Assert.Empty(_state.Load().InstalledDrivers);
+    }
+
+    [Fact]
+    public async Task Installations_from_before_this_feature_are_recognised_through_their_backup()
+    {
+        await Cycle();
+        _state.Update(s => s with { InstalledDrivers = [] });
+        await _engine.RefreshDevicesAsync(CancellationToken.None);
+        SetDriver("1.5.0.0");
+        await Cycle();
+        Assert.Equal(DeviceState.Konflikt, GpuStatus.State);
+    }
+
+    [Fact]
+    public async Task Driver_changed_by_windows_during_the_search_is_not_overwritten()
+    {
+        _source.OnSearch = () => SetDriver("2.0.0.0");
+        await Cycle();
+        Assert.Empty(_source.Installed);
+        Assert.Equal(DeviceState.Aktuell, GpuStatus.State);
+        Assert.Equal("2.0.0.0", GpuStatus.Version);
+    }
+
+    [Fact]
+    public async Task Installation_waits_while_windows_update_installs()
+    {
+        _conditions.Snapshot = new SystemSnapshot { WindowsUpdateBusy = true };
+        await Cycle();
+        Assert.Empty(_source.Installed);
+        Assert.True(_engine.InstallsDeferred);
+
+        _conditions.Snapshot = new SystemSnapshot();
+        Assert.True(_engine.CanInstallNow());
+        await Cycle();
+        Assert.Single(_source.Installed);
     }
 }
