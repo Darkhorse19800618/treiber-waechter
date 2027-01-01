@@ -16,10 +16,13 @@ public sealed class WmiDeviceInventory : IDeviceInventory
         "SoftwareDevice", "SoftwareComponent", "Volume", "VolumeSnapshot", "LegacyDriver", "Computer",
     };
 
+    /// <summary>Nur für Tests: auch virtuelle Geräte (ROOT\…) liefern.</summary>
+    public bool IncludeVirtual { get; init; }
+
     public Task<IReadOnlyList<DeviceInfo>> GetDevicesAsync(CancellationToken ct) =>
         Task.Run<IReadOnlyList<DeviceInfo>>(() => Read(ct), ct);
 
-    private static List<DeviceInfo> Read(CancellationToken ct)
+    private List<DeviceInfo> Read(CancellationToken ct)
     {
         var drivers = new Dictionary<string, InstalledDriver>(StringComparer.OrdinalIgnoreCase);
         using (var searcher = new ManagementObjectSearcher(
@@ -58,14 +61,16 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                 var id = mo["DeviceID"] as string;
                 if (string.IsNullOrEmpty(id)) continue;
                 if (mo["Present"] is false) continue;
-                if (IgnoredPrefixes.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase))) continue;
+                if (!IncludeVirtual && IgnoredPrefixes.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase))) continue;
                 var cls = mo["PNPClass"] as string ?? "";
                 if (IgnoredClasses.Contains(cls)) continue;
 
                 var hardwareIds = mo["HardwareID"] as string[] ?? [];
                 if (hardwareIds.Length == 0) continue; // Ohne Hardware-ID lässt sich kein Treiber zuordnen.
 
-                drivers.TryGetValue(id, out var driver);
+                // Manche Treiber fehlen in der WMI-Liste. Ohne diesen zweiten Blick gälte das Gerät als treiberlos,
+                // und ein Update würde ohne Sicherung des bisherigen Treibers installiert.
+                var driver = drivers.GetValueOrDefault(id) ?? FromDevice(id);
                 result.Add(new DeviceInfo
                 {
                     InstanceId = id,
@@ -81,6 +86,15 @@ public sealed class WmiDeviceInventory : IDeviceInventory
         }
         return result;
     }
+
+    private static InstalledDriver? FromDevice(string id) => DeviceProperties.DriverInf(id) is not { } inf ? null : new InstalledDriver
+    {
+        Version = DeviceProperties.DriverVersion(id),
+        Date = DeviceProperties.DriverDate(id),
+        InfName = inf,
+        IsSigned = InfSignature.IsSigned(inf),
+        MatchedHardwareId = DeviceProperties.MatchingId(id),
+    };
 
     private static DateTime? ParseCimDate(string? value)
     {

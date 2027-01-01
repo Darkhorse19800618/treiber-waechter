@@ -39,6 +39,14 @@ Acer war nicht erreichbar, der Fujitsu-Katalog enthält nur Server.
 Ablauf eines Updates: erkennen → suchen → prüfen → sichern (Treiberpaket und Wiederherstellungspunkt) →
 installieren → kontrollieren. Läuft das Gerät danach nicht, wird automatisch zurückgesetzt und die Version gesperrt.
 
+## Sicherheitsnetz
+
+Windows meldet einen Wiederherstellungspunkt als erstellt, während die Schattenkopie noch entsteht. Endet der anlegende Prozess
+vorher, verschwindet der Punkt wieder (Ereignis VSS 8193, `QueryFullProcessImageNameW`). Deshalb legt ihn ein eigener Hilfsprozess an
+(`SrClient`, `--wiederherstellungspunkt`), der erst endet, wenn der Punkt wirklich da ist. Scheitert es, nennt die Meldung den Grund
+aus dem Windows-Protokoll. Der Ablauf „Sicherheitsnetz“ prüft das auf Windows 11 und spielt Sichern, Ersetzen und Zurückholen mit
+Testtreibern durch.
+
 ## Zusammenspiel mit Windows Update
 
 Der Treiber-Wächter merkt sich, welche Version er je Gerät installiert hat (`EngineState.InstalledDrivers`). Setzt Windows
