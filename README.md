@@ -54,6 +54,7 @@ sieht er nach, was angekommen ist, und setzt ein gestörtes Gerät auf die Siche
 
 `PrinterInventory` liest Netzwerkdrucker aus der Druckerliste von Windows. Sie erscheinen mit Treiberversion als „Nur Anzeige“ und werden
 nie aktualisiert, weil ein neuer Treiber im Treiberspeicher an einer bestehenden Warteschlange nichts ändert. USB-Drucker laufen wie andere Geräte.
+PDF- und Bilddrucker erscheinen nicht: Als Netzwerkdrucker zählt nur, wessen Anschluss erkennbar ins Netz führt (`NetworkPrinters`).
 
 ## Treiberquelle sperren
 

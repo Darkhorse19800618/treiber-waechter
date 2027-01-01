@@ -14,17 +14,32 @@ internal static class PrinterInventory
         var result = new List<DeviceInfo>();
         // Direkt aus der Registrierung: sofort da, auch wenn ein Drucker aus ist oder der Druckdienst hängt.
         using var printers = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Printers");
+        var monitors = PortMonitors();
         foreach (var name in printers?.GetSubKeyNames() ?? [])
         {
             using var key = printers!.OpenSubKey(name);
             var driver = key?.GetValue("Printer Driver") as string;
-            if (!NetworkPrinters.IsNetworkPrinter(key?.GetValue("Port") as string, driver)) continue;
+            var port = key?.GetValue("Port") as string;
+            if (!NetworkPrinters.IsNetworkPrinter(port, monitors.GetValueOrDefault(port ?? ""), driver)) continue;
             var (installed, manufacturer) = Driver(driver);
             result.Add(new DeviceInfo
             {
                 InstanceId = $@"DRUCKER\{name}", Name = key?.GetValue("Name") as string ?? name, DeviceClass = "Printer",
                 Manufacturer = manufacturer, Driver = installed, DisplayOnly = true,
             });
+        }
+        return result;
+    }
+
+    /// <summary>Welcher Anschlussdienst gehört zu welchem Anschluss? Nicht jeder Dienst trägt seine Anschlüsse hier ein.</summary>
+    private static Dictionary<string, string> PortMonitors()
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using var monitors = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Monitors");
+        foreach (var monitor in monitors?.GetSubKeyNames() ?? [])
+        {
+            using var ports = monitors!.OpenSubKey($@"{monitor}\Ports");
+            foreach (var port in ports?.GetSubKeyNames() ?? []) result[port] = monitor;
         }
         return result;
     }
@@ -41,8 +56,8 @@ internal static class PrinterInventory
             var manufacturer = key.GetValue("Manufacturer") as string;
             return (new InstalledDriver
             {
-                Version = key.GetValue("DriverVersion") as string,
-                Date = DateTime.TryParseExact(key.GetValue("DriverDate") as string, "MM/dd/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null,
+                Version = NetworkPrinters.CleanVersion(key.GetValue("DriverVersion") as string),
+                Date = DateTime.TryParseExact(key.GetValue("DriverDate") as string, "MM/dd/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) && d.Year >= 1990 ? d : null,
                 Provider = key.GetValue("Provider") as string ?? manufacturer,
                 InfName = inf is null ? null : Path.GetFileName(inf),
                 IsSigned = inf is not null && InfSignature.IsSigned(inf),

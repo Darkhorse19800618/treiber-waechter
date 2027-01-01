@@ -51,6 +51,9 @@ foreach ($d in 'Generic / Text Only', 'Microsoft IPP Class Driver', 'Universal P
     try { Add-PrinterDriver -Name $d; Add-Printer -Name 'Testdrucker im Netz' -DriverName $d -PortName 'IP_192.0.2.10'; break }
     catch { Write-Host "Druckertreiber $d geht hier nicht: $($_.Exception.Message)" }
 }
+# Wie ein PDF-Programm: eigener Anschluss, der nicht ins Netz führt.
+try { Add-PrinterPort -Name 'PDF-Ausgabe'; Add-Printer -Name 'Testdrucker PDF-Programm' -DriverName $d -PortName 'PDF-Ausgabe' }
+catch { Write-Host "Zweiter Testdrucker geht hier nicht: $($_.Exception.Message)" }
 Get-Printer -ErrorAction Continue | Format-Table Name, DriverName, PortName | Out-String | Write-Host
 Paket fremd twfremd 'ROOT\TWINBOX' '06/16/2026' '99.0.0.0' $ohne
 

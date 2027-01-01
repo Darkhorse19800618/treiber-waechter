@@ -100,17 +100,31 @@ public sealed class PackageDownloadTests : IDisposable
 public sealed class PrinterAndSignatureTests
 {
     [Theory]
-    [InlineData("IP_192.168.1.5", "HP Universal Printing PCL 6", true)]
-    [InlineData("WSD-1234", "Microsoft IPP Class Driver", true)]
-    [InlineData("CNBJNP_0011", "Canon TS5300 series", true)]
-    [InlineData("USB001", "Brother HL-L2350DW", false)]
-    [InlineData("PORTPROMPT:", "Microsoft Print To PDF", false)]
-    [InlineData("nul:", "Send to Microsoft OneNote 16 Driver", false)]
-    [InlineData("SHRFAX:", "Microsoft Shared Fax Driver", false)]
-    [InlineData("TS003", "Remote Desktop Easy Print", false)]
-    [InlineData(null, "HP", false)]
-    public void Network_printers_are_told_from_local_and_virtual_ones(string? port, string driver, bool expected) =>
-        Assert.Equal(expected, NetworkPrinters.IsNetworkPrinter(port, driver));
+    [InlineData("IP_192.168.1.5", "Standard TCP/IP Port", "HP Universal Printing PCL 6", true)]
+    [InlineData("WSD-1234", null, "Microsoft IPP Class Driver", true)]
+    [InlineData("CNBJNP_0011", null, "Canon TS5300 series", true)]
+    [InlineData("USB001", "USB Monitor", "Brother HL-L2350DW", false)]
+    [InlineData("PORTPROMPT:", "Local Port", "Microsoft Print To PDF", false)]
+    [InlineData("nul:", null, "Send to Microsoft OneNote 16 Driver", false)]
+    [InlineData("SHRFAX:", "Microsoft Shared Fax Monitor", "Microsoft Shared Fax Driver", false)]
+    [InlineData("TS003", null, "Remote Desktop Easy Print", false)]
+    [InlineData(null, null, "HP", false)]
+    [InlineData("Kopierraum", "Standard TCP/IP Port", "Kyocera TASKalfa", true)]
+    [InlineData("BRW1C98C12A3B4C", null, "Brother HL-L2350DW", true)]
+    [InlineData("192.168.178.30", null, "Kyocera", true)]
+    // Am 01.01.2027 auf einem echten PC als Netzwerkdrucker angezeigt: Programme, die PDF oder Bilder schreiben.
+    [InlineData("PDF-XChange5", "PDF-XChange5", "PDF-XChange Standard", false)]
+    [InlineData("PaperPort", "PaperPort Port Monitor", "PaperPort Image Printer", false)]
+    public void Network_printers_are_told_from_local_and_virtual_ones(string? port, string? monitor, string driver, bool expected) =>
+        Assert.Equal(expected, NetworkPrinters.IsNetworkPrinter(port, monitor, driver));
+
+    [Theory]
+    [InlineData("0.0.0.0", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    [InlineData("10.0.1.0", "10.0.1.0")]
+    public void A_printer_driver_without_version_shows_none(string? version, string? expected) =>
+        Assert.Equal(expected, NetworkPrinters.CleanVersion(version));
 
     [Theory]
     [InlineData(0x800B0100u, true)]
