@@ -30,6 +30,13 @@ public sealed class PipeServer(
             {
                 await pipe.WaitForConnectionAsync(stoppingToken);
             }
+            catch (IOException ex)
+            {
+                // Die Oberfläche hat sofort wieder aufgelegt. Das darf den Dienst nicht beenden.
+                logger.LogDebug(ex, "Pipe-Verbindung abgebrochen.");
+                await pipe.DisposeAsync();
+                continue;
+            }
             catch
             {
                 await pipe.DisposeAsync();
@@ -79,7 +86,10 @@ public sealed class PipeServer(
                     var request = JsonSerializer.Deserialize<PipeRequest>(line, Json.Compact);
                     response = request is null ? PipeResponse.Failure("Leere Anfrage.") : await DispatchAsync(request, ct);
                 }
-                await writer.WriteLineAsync(JsonSerializer.Serialize(response, Json.Compact).AsMemory(), timeout.Token);
+                // Eigene Frist: Ein Zurücksetzen dauert oft länger als die 30 Sekunden zum Lesen der Anfrage.
+                using var answer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                answer.CancelAfter(TimeSpan.FromSeconds(30));
+                await writer.WriteLineAsync(JsonSerializer.Serialize(response, Json.Compact).AsMemory(), answer.Token);
             }
             catch (Exception ex) when (ex is IOException or JsonException or OperationCanceledException)
             {

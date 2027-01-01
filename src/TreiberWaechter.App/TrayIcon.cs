@@ -79,23 +79,23 @@ internal sealed partial class TrayIcon : ApplicationContext
         if (history is null) return;
         var fresh = history.Where(h => h.Time > _lastSeenUtc).OrderBy(h => h.Time).ToList();
         if (fresh.Count == 0) return;
+        // Beim Spielen oder im Vollbild keine Meldungen (F14); sie kommen danach.
+        if (_busy) return;
         _lastSeenUtc = fresh[^1].Time;
         WriteLastSeen(_lastSeenUtc);
 
-        // Beim Spielen oder im Vollbild keine Meldungen (F14). Fehler gehen nicht verloren: sie stehen im Verlauf.
-        if (_busy) return;
         var important = fresh.Where(h => h.Kind is HistoryKind.Installiert or HistoryKind.NeustartNoetig or HistoryKind.Fehlgeschlagen
-            or HistoryKind.Zurueckgesetzt or HistoryKind.Gefunden || (h.Kind == HistoryKind.Hinweis && !string.IsNullOrEmpty(h.DeviceName))).ToList();
+            or HistoryKind.Abgelehnt or HistoryKind.Zurueckgesetzt or HistoryKind.Gefunden or HistoryKind.Zurueckgehalten || (h.Kind == HistoryKind.Hinweis && !string.IsNullOrEmpty(h.DeviceName))).ToList();
         if (important.Count == 0) return;
         if (important.Count == 1)
         {
             var e = important[0];
-            Notify(string.IsNullOrWhiteSpace(e.DeviceName) ? e.Message : $"{e.DeviceName}: {e.Message}", e.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            Notify(string.IsNullOrWhiteSpace(e.DeviceName) ? e.Message : $"{e.DeviceName}: {e.Message}", e.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Abgelehnt or HistoryKind.Zurueckgesetzt ? ToolTipIcon.Warning : ToolTipIcon.Info);
         }
         else
         {
             var summary = string.Join(", ", important.GroupBy(e => Texts.Kind(e.Kind)).Select(g => $"{g.Count()}× {g.Key}"));
-            Notify($"{summary}. Details im Verlauf.", important.Any(e => e.Kind == HistoryKind.Fehlgeschlagen) ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            Notify($"{summary}. Details im Verlauf.", important.Any(e => e.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Abgelehnt) ? ToolTipIcon.Warning : ToolTipIcon.Info);
         }
     }
 

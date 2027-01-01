@@ -59,6 +59,11 @@ Reiter "Sicherungen": Gerät auswählen, "Auf diese Version zurücksetzen".
 Die neuere Version wird danach nicht wieder automatisch installiert.
 Notfalls: Windows-Suche "Wiederherstellungspunkt erstellen" > "Systemwiederherstellung".
 
+Netzwerkdrucker
+---------------
+Drucker im WLAN oder LAN werden mit ihrem Treiber angezeigt ("Nur Anzeige"), aber nicht
+automatisch aktualisiert. Drucker am USB-Kabel werden wie andere Geräte behandelt.
+
 Entfernen
 ---------
 Windows-Einstellungen > Apps > "Treiber-Wächter" oder "Deinstallieren.cmd".

@@ -32,9 +32,12 @@ public static class UpdatePlanner
         if (offer.IsBeta && !approved)
             return new(DecisionKind.FreigabeNoetig, "Beta-Treiber (Vorabversion). Er wird nur installiert, wenn du auf „Jetzt installieren“ klickst.");
 
+        // In den anderen Modi wird ohnehin nichts von selbst installiert; dort sofort melden statt eine Automatik anzukündigen.
+        var mode = settings.ModeFor(device.DeviceClass);
+
         // Die Wartezeit gilt nur für die automatische Installation. Wer ausdrücklich freigibt, entscheidet selbst.
         // Sie läuft ab dem ersten Fund auf diesem PC, frühestens aber ab der Veröffentlichung des Treibers.
-        if (!approved && settings.WaitDays > 0)
+        if (!approved && mode == UpdateMode.Automatisch && settings.WaitDays > 0)
         {
             var since = new[] { offer.PublishedAt ?? offer.DriverDate, firstSeenUtc }.Max();
             if (since is null)
@@ -47,7 +50,7 @@ public static class UpdatePlanner
 
         if (approved) return new(DecisionKind.Installieren, "Vom Nutzer freigegeben.");
 
-        return settings.ModeFor(device.DeviceClass) switch
+        return mode switch
         {
             UpdateMode.Automatisch => new(DecisionKind.Installieren, "Automatikmodus."),
             UpdateMode.NachFreigabe => new(DecisionKind.FreigabeNoetig, "Wartet auf Freigabe."),
@@ -78,15 +81,15 @@ public static class UpdatePlanner
     /// Baugruppe, der allgemeine Intel-Treiber nur über den Chip), behält Windows den installierten, auch wenn der
     /// neue jünger ist. Solche Angebote ließen sich nur erzwingen; das tut der Treiber-Wächter nicht.
     /// </summary>
+    public static bool InstalledMatchesMoreSpecifically(DeviceInfo device, DriverOffer offer) =>
+        device.Driver?.MatchedHardwareId is { Length: > 0 } installed &&
+        Specificity(device, installed) < Specificity(device, offer.HardwareId);
+
     /// <summary>Das neueste neuere Angebot, das nur deshalb nicht angeboten wird, weil der installierte Treiber genauer passt.</summary>
     public static DriverOffer? NewerButLessSpecific(DeviceInfo device, IEnumerable<DriverOffer> offers) =>
         offers.Where(o => device.Matches(o.HardwareId) && DriverVersion.IsNewer(o, device.Driver) && InstalledMatchesMoreSpecifically(device, o))
             .OrderByDescending(o => DriverVersion.Parse(o.DriverVersion) ?? new Version(0, 0))
             .FirstOrDefault();
-
-    public static bool InstalledMatchesMoreSpecifically(DeviceInfo device, DriverOffer offer) =>
-        device.Driver?.MatchedHardwareId is { Length: > 0 } installed &&
-        Specificity(device, installed) < Specificity(device, offer.HardwareId);
 
     private static int Specificity(DeviceInfo device, string hardwareId)
     {
@@ -102,6 +105,7 @@ public static class UpdatePlanner
     public static DeviceState StateFor(DeviceInfo device, UpdateDecision? decision, Settings settings)
     {
         if (settings.IsDeviceExcluded(device.InstanceId)) return DeviceState.Ausgeschlossen;
+        if (device.DisplayOnly) return DeviceState.NurAnzeige;
         if (device.HasProblem && device.Driver is null) return DeviceState.KeinTreiber;
         if (device.HasProblem) return DeviceState.Problem;
         return decision?.Kind switch

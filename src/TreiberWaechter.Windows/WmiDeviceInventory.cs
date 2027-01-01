@@ -84,6 +84,7 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                 });
             }
         }
+        result.AddRange(PrinterInventory.Read());
         return result;
     }
 

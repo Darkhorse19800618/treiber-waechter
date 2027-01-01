@@ -67,6 +67,8 @@ public enum HistoryKind
     Abgelehnt,
     Zurueckgehalten,
     Hinweis,
+    /// <summary>Eine abgeschlossene Suche: welche Quellen gefragt wurden und was herauskam (N12).</summary>
+    Geprueft,
 }
 
 /// <summary>Ein Eintrag im Verlauf (F16, N12).</summary>
@@ -167,6 +169,8 @@ public sealed record EngineState
     public string? LastCheckResult { get; init; }
     public List<BackupRecord> Backups { get; init; } = [];
     public List<PendingVerification> PendingVerifications { get; init; } = [];
+    /// <summary>Installation, die gerade läuft; übersteht einen Stromausfall (N05).</summary>
+    public RunningInstall? Running { get; init; }
     /// <summary>Vom Nutzer freigegebene Angebote (Quelle:ID).</summary>
     public List<string> ApprovedOffers { get; init; } = [];
     /// <summary>Bekannte Probleme, trotz derer der Nutzer ein Angebot freigegeben hat („Quelle:ID|Problem“).</summary>

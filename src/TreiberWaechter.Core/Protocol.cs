@@ -12,6 +12,9 @@ public sealed record DeviceStatusDto
     public string? Version { get; init; }
     public DateTime? DriverDate { get; init; }
     public string? Provider { get; init; }
+    public string? HardwareId { get; init; }
+    /// <summary>Ist der installierte Treiber gültig signiert? null = kein Treiber.</summary>
+    public bool? IsSigned { get; init; }
     public DeviceState State { get; init; }
     public string? OfferKey { get; init; }
     public string? OfferTitle { get; init; }

@@ -30,8 +30,8 @@ internal sealed class MainForm : Form
     private readonly Button _beta = new() { Text = "Beta-Treiber erlauben …", AutoSize = true, Enabled = false };
     private readonly Button _problemInfo = new() { Text = "Mehr zum Problem …", AutoSize = true, Enabled = false };
 
-    private readonly ListView _history = NewList(("Zeit", 120), ("Art", 110), ("Gerät", 240), ("Alt", 100), ("Neu", 100), ("Meldung", 480));
-    private readonly Button _export = new() { Text = "Verlauf exportieren …", AutoSize = true };
+    private readonly ListView _history = NewList(("Zeit", 120), ("Art", 110), ("Gerät", 240), ("Alt", 100), ("Neu", 100), ("Quelle", 160), ("Meldung", 480));
+    private readonly Button _export = new() { Text = "Verlauf und Geräteliste exportieren …", AutoSize = true };
 
     private readonly ListView _backups = NewList(("Gerät", 280), ("Gesicherte Version", 130), ("Datum", 85), ("Ersetzt durch", 130), ("Gesichert am", 130));
     private readonly Button _rollback = new() { Text = "Auf diese Version zurücksetzen", AutoSize = true, Enabled = false };
@@ -134,12 +134,12 @@ internal sealed class MainForm : Form
         _history.DoubleClick += (_, _) =>
         {
             if (_history.SelectedItems.Count == 1 && _history.SelectedItems[0].Tag is HistoryEntry e)
-                MessageBox.Show(this, $"{e.DeviceName}\n{e.OldVersion} → {e.NewVersion}\n\n{e.Message}", $"{Texts.Kind(e.Kind)}, {Texts.DateTimeText(e.Time)}", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, $"{(e.DeviceName.Length > 0 ? $"{e.DeviceName}\n{e.OldVersion} → {e.NewVersion}\n" : "")}{(e.Source is null ? "" : $"Quelle: {e.Source}\n")}\n{e.Message}".TrimStart(), $"{Texts.Kind(e.Kind)}, {Texts.DateTimeText(e.Time)}", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         _devices.DoubleClick += (_, _) =>
         {
-            if (Selected() is { } d && Texts.Note(d) is { Length: > 0 } note)
-                MessageBox.Show(this, $"{d.Name}\nInstalliert: {d.Version}{(d.OfferVersion is null ? "" : $"\nVerfügbar: {d.OfferVersion}")}\n\n{note}", Texts.State(d), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (Selected() is { } d)
+                MessageBox.Show(this, Texts.Details(d), Texts.State(d), MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         _backups.SelectedIndexChanged += (_, _) => _rollback.Enabled = _backups.SelectedItems.Count == 1;
         _rollback.Click += async (_, _) =>
@@ -234,7 +234,7 @@ internal sealed class MainForm : Form
         // Beim Öffnen des Fensters nur frische Ergebnisse zeigen, keine von gestern.
         if (firstLook && run.FinishedUtc < DateTime.UtcNow.AddMinutes(-30)) return;
 
-        var failedCount = run.Items.Count(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt);
+        var failedCount = run.Items.Count(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Abgelehnt or HistoryKind.Zurueckgesetzt);
         var okCount = run.Items.Count(i => i.Kind is HistoryKind.Installiert or HistoryKind.NeustartNoetig);
         var rebootCount = run.Items.Count(i => i.Kind is HistoryKind.NeustartNoetig);
         var time = run.FinishedUtc.ToLocalTime().ToString("HH:mm");
@@ -247,14 +247,14 @@ internal sealed class MainForm : Form
             : $"✓ Prüfung um {time} Uhr abgeschlossen: {run.Summary}",
         };
         // Probleme zuerst, damit man sie nicht suchen muss.
-        foreach (var i in run.Items.OrderBy(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Zurueckgesetzt ? 0 : 1))
+        foreach (var i in run.Items.OrderBy(i => i.Kind is HistoryKind.Fehlgeschlagen or HistoryKind.Abgelehnt or HistoryKind.Zurueckgesetzt ? 0 : 1))
         {
             var versions = i.OldVersion is not null && i.NewVersion is not null ? $" ({i.OldVersion} → {i.NewVersion})" : "";
             lines.Add(i.Kind switch
             {
                 HistoryKind.Installiert => $"   ✓ {i.DeviceName}{versions}: installiert.",
                 HistoryKind.NeustartNoetig => $"   ↻ {i.DeviceName}{versions}: installiert, wirksam nach dem nächsten Neustart.",
-                HistoryKind.Fehlgeschlagen => $"   ✗ {(string.IsNullOrEmpty(i.DeviceName) ? "Installation" : i.DeviceName)}{versions}: {i.Message}",
+                HistoryKind.Fehlgeschlagen or HistoryKind.Abgelehnt => $"   ✗ {(string.IsNullOrEmpty(i.DeviceName) ? "Installation" : i.DeviceName)}{versions}: {i.Message}",
                 HistoryKind.Zurueckgesetzt => $"   ↩ {i.DeviceName}{versions}: {i.Message}",
                 _ when i.Message.StartsWith("Nicht nötig", StringComparison.Ordinal) => $"   ℹ {i.DeviceName}{versions}: nicht nötig, Windows behält den vorhandenen Treiber.",
                 _ => $"   ℹ {(string.IsNullOrEmpty(i.DeviceName) ? "Hinweis" : i.DeviceName)}{versions}: {i.Message}",
@@ -293,7 +293,7 @@ internal sealed class MainForm : Form
         _devices.BeginUpdate();
         _devices.Items.Clear();
         _devices.Groups.Clear();
-        var shown = _lastStatus.Devices.Where(d => !_onlyAction.Checked || d.State is not (DeviceState.Aktuell or DeviceState.Ausgeschlossen));
+        var shown = _lastStatus.Devices.Where(d => !_onlyAction.Checked || d.State is not (DeviceState.Aktuell or DeviceState.NurAnzeige or DeviceState.Ausgeschlossen));
         foreach (var group in shown.GroupBy(d => Texts.DeviceClass(d.DeviceClass)).OrderBy(g => g.Key))
         {
             var lvg = new ListViewGroup(group.Key) { CollapsedState = ListViewGroupCollapsedState.Expanded };
@@ -327,10 +327,10 @@ internal sealed class MainForm : Form
         _installAll.Text = OpenOffers().Count is var n and > 0 ? $"Alle installieren ({n})" : "Alle installieren";
         _excludeVersion.Enabled = d is { OfferKey: not null };
         _excludeVersion.Text = d?.State == DeviceState.Konflikt ? "Installierte Version behalten" : "Diese Version ausschließen";
-        _beta.Enabled = d is not null && d.State != DeviceState.Ausgeschlossen;
+        _beta.Enabled = d is not null && d.State != DeviceState.NurAnzeige && d.State != DeviceState.Ausgeschlossen;
         _beta.Text = d?.BetaAllowed == true ? "Beta-Treiber nicht mehr anbieten" : "Beta-Treiber erlauben …";
         _problemInfo.Enabled = d is { OfferProblem: not null } or { InstalledProblem: not null };
-        _excludeDevice.Enabled = d is not null;
+        _excludeDevice.Enabled = d is not null && d.State != DeviceState.NurAnzeige;
         _excludeDevice.Text = d?.State == DeviceState.Ausgeschlossen ? "Ausschluss aufheben" : "Gerät ausschließen";
     }
 
@@ -348,14 +348,14 @@ internal sealed class MainForm : Form
         foreach (var e in _lastHistory)
         {
             _history.Items.Add(new ListViewItem([
-                Texts.DateTimeText(e.Time), Texts.Kind(e.Kind), e.DeviceName, e.OldVersion ?? "", e.NewVersion ?? "", e.Message,
+                Texts.DateTimeText(e.Time), Texts.Kind(e.Kind), e.DeviceName, e.OldVersion ?? "", e.NewVersion ?? "", e.Source ?? "", e.Message,
             ])
             {
                 Tag = e,
                 ToolTipText = e.Message,
                 ForeColor = e.Kind switch
                 {
-                    HistoryKind.Fehlgeschlagen => Color.FromArgb(180, 30, 30),
+                    HistoryKind.Fehlgeschlagen or HistoryKind.Abgelehnt => Color.FromArgb(180, 30, 30),
                     HistoryKind.Zurueckgesetzt => Color.FromArgb(160, 90, 0),
                     HistoryKind.Installiert => Color.FromArgb(0, 120, 60),
                     _ => SystemColors.WindowText,
@@ -393,9 +393,9 @@ internal sealed class MainForm : Form
         File.WriteAllText(dialog.FileName, HistoryStore.ToCsv(_lastHistory), new System.Text.UTF8Encoding(true));
         var devicesFile = Path.Combine(Path.GetDirectoryName(dialog.FileName)!, Path.GetFileNameWithoutExtension(dialog.FileName) + "-Geraete.csv");
         File.WriteAllLines(devicesFile,
-            new[] { "Gerät;Art;Version;Datum;Anbieter;Status" }
-                .Concat(devices.Select(d => string.Join(';', Clean(d.Name), Clean(Texts.DeviceClass(d.DeviceClass)), Clean(d.Version),
-                    Texts.Date(d.DriverDate), Clean(d.Provider), Texts.State(d.State)))),
+            new[] { "Gerät;Art;Hersteller;Version;Datum;Anbieter;Signatur;Hardware-ID;Status" }
+                .Concat(devices.Select(d => string.Join(';', Clean(d.Name), Clean(Texts.DeviceClass(d.DeviceClass)), Clean(d.Manufacturer), Clean(d.Version),
+                    Texts.Date(d.DriverDate), Clean(d.Provider), Texts.Signature(d), Clean(d.HardwareId), Texts.State(d.State)))),
             new System.Text.UTF8Encoding(true));
         MessageBox.Show(this, $"Gespeichert:\n{dialog.FileName}\n{devicesFile}", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
 

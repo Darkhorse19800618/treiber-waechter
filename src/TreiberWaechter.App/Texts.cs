@@ -22,6 +22,7 @@ internal static class Texts
         DeviceState.KeinTreiber => "Kein Treiber",
         DeviceState.Ausgeschlossen => "Ausgeschlossen",
         DeviceState.Konflikt => "Konflikt, bitte entscheiden",
+        DeviceState.NurAnzeige => "Nur Anzeige",
         DeviceState.BekanntesProblem => "Bekanntes Problem, bitte entscheiden",
         _ => s.ToString(),
     };
@@ -48,6 +49,21 @@ internal static class Texts
         d.InstalledProblem is { } i ? $"⚠ Installierte Version {d.Version}: {i.Text}" : null,
     }.Where(t => !string.IsNullOrEmpty(t)));
 
+    /// <summary>Alles, was über Gerät und Treiber bekannt ist (F01, F02).</summary>
+    public static string Details(DeviceStatusDto d) => string.Join("\n", new[]
+    {
+        d.Name,
+        string.IsNullOrEmpty(d.Manufacturer) ? null : $"Hersteller: {d.Manufacturer}",
+        $"Installiert: {d.Version ?? "kein eigener Treiber"}{(d.DriverDate is null ? "" : $" vom {Date(d.DriverDate)}")}",
+        string.IsNullOrEmpty(d.Provider) ? null : $"Anbieter des Treibers: {d.Provider}",
+        d.IsSigned is null ? null : $"Digitale Signatur: {Signature(d)}",
+        string.IsNullOrEmpty(d.HardwareId) ? null : $"Hardware-ID: {d.HardwareId}",
+        d.OfferVersion is null ? null : $"Verfügbar: {d.OfferVersion}",
+        Note(d) is { Length: > 0 } note ? "\n" + note : null,
+    }.Where(t => t is not null));
+
+    public static string Signature(DeviceStatusDto d) => d.IsSigned switch { true => "gültig", false => "nicht bestätigt", null => "" };
+
     public static string Kind(HistoryKind k) => k switch
     {
         HistoryKind.Gefunden => "Gefunden",
@@ -58,6 +74,7 @@ internal static class Texts
         HistoryKind.Abgelehnt => "Abgelehnt",
         HistoryKind.Zurueckgehalten => "Wartezeit",
         HistoryKind.Hinweis => "Hinweis",
+        HistoryKind.Geprueft => "Prüfung",
         _ => k.ToString(),
     };
 

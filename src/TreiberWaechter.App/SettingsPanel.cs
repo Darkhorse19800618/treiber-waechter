@@ -12,6 +12,7 @@ internal sealed class SettingsPanel : UserControl
     private readonly NumericUpDown _batteryInstall = new() { Minimum = 10, Maximum = 100, Width = 70 };
     private readonly CheckBox _restorePoint = new() { Text = "Ohne Wiederherstellungspunkt nichts installieren (empfohlen)", AutoSize = true };
     private readonly CheckBox _metered = new() { Text = "Bei getakteten Verbindungen (z. B. Mobilfunk) nicht laden", AutoSize = true };
+    private readonly CheckBox _preferPc = new() { Text = "Notebook: Treiber des PC-Herstellers (Lenovo, Dell, HP, ASUS) bevorzugen, auch wenn sie älter sind", AutoSize = true };
     private readonly CheckBox _autoUpdate = new() { Text = "Treiber-Wächter selbst aktuell halten (empfohlen)", AutoSize = true };
     private readonly Button _updateNow = new() { Text = "Jetzt nach neuer Version suchen", AutoSize = true };
     private readonly Label _updateInfo = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
@@ -49,6 +50,7 @@ internal sealed class SettingsPanel : UserControl
         layout.Controls.Add(Row("Im Akkubetrieb nur installieren ab", _batteryInstall, new Label { Text = "% Akku", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }));
         layout.Controls.Add(_restorePoint);
         layout.Controls.Add(_metered);
+        layout.Controls.Add(_preferPc);
         layout.Controls.Add(_autoUpdate);
         layout.Controls.Add(Row($"Version {Texts.Version}", _updateNow, _updateInfo));
         layout.Controls.Add(new Label { Text = "Modus je Geräteart:", AutoSize = true, Padding = new Padding(0, 12, 0, 2), Font = new Font(Font, FontStyle.Bold) });
@@ -99,6 +101,7 @@ internal sealed class SettingsPanel : UserControl
         _batteryInstall.Value = Math.Clamp(settings.MinBatteryPercentForInstall, 10, 100);
         _restorePoint.Checked = settings.RequireRestorePoint;
         _metered.Checked = settings.PauseOnMeteredConnection;
+        _preferPc.Checked = settings.PreferPcManufacturer;
         _autoUpdate.Checked = settings.AutoUpdateProgram;
 
         _classes.Rows.Clear();
@@ -142,6 +145,7 @@ internal sealed class SettingsPanel : UserControl
             MinBatteryPercentForInstall = (int)_batteryInstall.Value,
             RequireRestorePoint = _restorePoint.Checked,
             PauseOnMeteredConnection = _metered.Checked,
+            PreferPcManufacturer = _preferPc.Checked,
             AutoUpdateProgram = _autoUpdate.Checked,
             ModeByClass = byClass,
         };

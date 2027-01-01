@@ -35,6 +35,7 @@ public sealed class HpModelSource : IDriverSource, IDisposable
     public string Id => SourceId;
     public string DisplayName => "HP (Katalog dieses Modells)";
     public int Rank => 1;
+    public bool IsPcManufacturer => true;
 
     public async Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct)
     {
@@ -133,7 +134,7 @@ public sealed class HpModelSource : IDriverSource, IDisposable
         if (!_packages.TryGetValue(offer.OfferId, out var package))
             return new(InstallResult.Fehlgeschlagen, "Das Paket steht nicht mehr in der HP-Referenz.");
         if (!HpCatalog.IsAllowedUrl(package.Url))
-            return new(InstallResult.Fehlgeschlagen, "Die Download-Adresse gehört nicht zu HP.");
+            return InstallOutcome.Reject("Die Download-Adresse gehört nicht zu HP.");
         if (!OemInstall.EnoughSpace(_workRoot, Math.Max(package.Size, 1) * 4))
             return new(InstallResult.Fehlgeschlagen, "Zu wenig freier Speicher auf dem Systemlaufwerk.");
 
@@ -142,20 +143,8 @@ public sealed class HpModelSource : IDriverSource, IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
-            using (var response = await _http.GetAsync(package.Url, HttpCompletionOption.ResponseHeadersRead, ct))
-            {
-                if ((int)response.StatusCode is >= 300 and < 400)
-                    throw new HttpRequestException("Der HP-Server leitet um; das Paket wird nicht geladen.");
-                response.EnsureSuccessStatusCode();
-                await using var file = new FileStream(exe, FileMode.Create, FileAccess.Write);
-                await response.Content.CopyToAsync(file, ct);
-            }
-            string sha;
-            await using (var stream = File.OpenRead(exe))
-                sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
-            if (!sha.Equals(package.Sha256, StringComparison.OrdinalIgnoreCase))
-                return new(InstallResult.Fehlgeschlagen, "Die Prüfsumme des HP-Pakets stimmt nicht. Es wurde verworfen.");
-            if (OemInstall.CheckSigner(exe, HpSigners) is { } bad) return new(InstallResult.Fehlgeschlagen, bad);
+            await PackageDownload.FetchAsync(_http, package.Url, exe, package.Sha256, ct);
+            if (OemInstall.CheckSigner(exe, HpSigners) is { } bad) return InstallOutcome.Reject(bad);
 
             OemInstall.TryDelete(extractDir);
             Directory.CreateDirectory(extractDir);
@@ -166,6 +155,10 @@ public sealed class HpModelSource : IDriverSource, IDisposable
                 return new(InstallResult.Fehlgeschlagen, $"Entpacken des HP-Pakets fehlgeschlagen (Code {code}). {text.Trim()}");
             OemInstall.ExpandInnerPackages(extractDir, _log);
             return OemInstall.InstallInfs(extractDir, offer.HardwareId, "HP", _log);
+        }
+        catch (PackageRejectedException ex)
+        {
+            return InstallOutcome.Reject(ex.Message);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
