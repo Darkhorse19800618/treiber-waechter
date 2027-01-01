@@ -148,10 +148,19 @@ public sealed class UpdateEngine
     /// <summary>Darf jetzt installiert werden? Damit startet der Dienst wartende Installationen von selbst.</summary>
     public bool CanInstallNow() => ConditionsGuard.CanInstall(_conditions.Read(), Settings).Allowed;
 
+    private (bool Allowed, string Reason) CanInstallInRun(Settings settings, bool ignoreUserBusy)
+    {
+        var now = _conditions.Read();
+        return ConditionsGuard.CanInstall(ignoreUserBusy ? now with { UserBusy = false } : now, settings);
+    }
+
     private async Task<string> RunCycleCoreAsync(bool manual, CancellationToken ct)
     {
         var settings = Settings;
         var snapshot = _conditions.Read();
+        // Wer selbst klickt, sitzt vor dem PC und will es jetzt. Windows meldet Vollbild auch ohne Spiel (z. B. bei Fernsteuerung).
+        // Beginnt ein Spiel erst während des Laufs, wird trotzdem gewartet.
+        var ignoreUserBusy = manual && snapshot.UserBusy;
         var (canSearch, whyNot) = ConditionsGuard.CanSearch(snapshot, settings);
         if (!canSearch)
         {
@@ -318,7 +327,7 @@ public sealed class UpdateEngine
             if (State.PendingVerifications.Any(p => p.OfferKey == offer.Key && Same(p.InstanceId, device.InstanceId)))
                 continue;
 
-            var (canInstall, reason) = ConditionsGuard.CanInstall(_conditions.Read(), settings);
+            var (canInstall, reason) = CanInstallInRun(settings, ignoreUserBusy);
             if (!canInstall)
             {
                 _log($"Installation verschoben: {reason}");
