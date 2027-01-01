@@ -35,12 +35,16 @@ public static class SrClient
     private static extern bool SRSetRestorePointW(ref RestorePointInfo info, out StateMgrStatus status);
 
     public const string Argument = "--wiederherstellungspunkt";
+    /// <summary>So lange darf die Schattenkopie dauern, z. B. auf einer vollen oder langsamen Festplatte.</summary>
+    public static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(5);
+    /// <summary>Eigener Code: Windows meldet Erfolg, der Punkt ist aber nicht da.</summary>
+    private const uint Vanished = 0x20000001;
 
     /// <summary>Einstieg des Hilfsprozesses. Rückgabe ist der Windows-Fehlercode, 0 = angelegt.</summary>
     public static int RunHelper(string description)
     {
         // Administratoren, SYSTEM, LocalService, NetworkService und der Prozess selbst, wie von Microsoft vorgegeben.
-        if (Environment.GetEnvironmentVariable("TW_OHNE_COM") is null && ConvertStringSecurityDescriptorToSecurityDescriptorW("O:BAG:BAD:(A;;0x3;;;LS)(A;;0x3;;;NS)(A;;0x3;;;PS)(A;;0x3;;;SY)(A;;0x3;;;BA)", 1, out var relative, out _))
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW("O:BAG:BAD:(A;;0x3;;;LS)(A;;0x3;;;NS)(A;;0x3;;;PS)(A;;0x3;;;SY)(A;;0x3;;;BA)", 1, out var relative, out _))
         {
             // CoInitializeSecurity nimmt nur absolute Beschreibungen an.
             int sd = 0, dacl = 0, sacl = 0, owner = 0, group = 0;
@@ -52,9 +56,18 @@ public static class SrClient
                 : Marshal.GetLastPInvokeError();
             if (hr != 0) Console.Error.WriteLine($"COM-Sicherheit: 0x{hr:X8}");
         }
-        var (ok, status) = Create(description);
-        if (Environment.GetEnvironmentVariable("TW_HALTEN") is { } h) Thread.Sleep(int.Parse(h) * 1000);
-        return ok ? 0 : unchecked((int)(status == 0 ? 1 : status));
+        var (ok, status, sequence) = Create(description);
+        if (!ok) return unchecked((int)(status == 0 ? 1 : status));
+
+        // Windows meldet Erfolg, während die Schattenkopie noch entsteht. Endet dieser Prozess vorher, verwirft Windows
+        // den Punkt stillschweigend (im Protokoll steht dann VSS 8193, QueryFullProcessImageNameW). Also hier warten.
+        var until = DateTime.UtcNow + MaxWait;
+        while (DateTime.UtcNow < until)
+        {
+            if (DriverBackup.RestorePointExists(sequence)) return 0;
+            Thread.Sleep(2000);
+        }
+        return unchecked((int)Vanished);
     }
 
     [DllImport("ole32.dll")]
@@ -71,20 +84,19 @@ public static class SrClient
         nint sacl, ref int saclSize, nint owner, ref int ownerSize, nint group, ref int groupSize);
 
     /// <summary>Legt einen Punkt an und schließt ihn ab. Status 0 = Erfolg, sonst Windows-Fehlercode.</summary>
-    private static (bool Ok, uint Status) Create(string description)
+    private static (bool Ok, uint Status, long Sequence) Create(string description)
     {
         try
         {
             var info = new RestorePointInfo { EventType = BeginSystemChange, RestorePtType = DeviceDriverInstall, Description = description };
-            if (!SRSetRestorePointW(ref info, out var status)) return (false, status.Status);
-            Console.WriteLine($"Punkt {status.SequenceNumber}.");
+            if (!SRSetRestorePointW(ref info, out var status)) return (false, status.Status, 0);
             var end = new RestorePointInfo { EventType = EndSystemChange, RestorePtType = 0, SequenceNumber = status.SequenceNumber, Description = "" };
             SRSetRestorePointW(ref end, out _);
-            return (true, 0);
+            return (true, 0, status.SequenceNumber);
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
-            return (false, uint.MaxValue);
+            return (false, uint.MaxValue, 0);
         }
     }
 
@@ -93,6 +105,8 @@ public static class SrClient
         0 => "",
         uint.MaxValue => "Die Systemwiederherstellung ist auf diesem Windows nicht vorhanden.",
         0x80042306 or 0x8004230F => "Der Anbieter für Volumeschattenkopien hat einen Fehler gemeldet (oft ein Backup-Programm).",
+        Vanished => "Windows hat den Auftrag angenommen, aber keinen Wiederherstellungspunkt angelegt.",
+        1260 => "Die Systemwiederherstellung ist durch eine Richtlinie abgeschaltet (Fehler 1260).",
         1058 => "Der Dienst für Volumeschattenkopien oder die Systemwiederherstellung ist deaktiviert (Fehler 1058).",
         1460 => "Windows hat das Anlegen wegen Zeitüberschreitung abgebrochen (Fehler 1460).",
         112 => "Auf dem Laufwerk ist nicht genug Speicher für den Computerschutz (Fehler 112).",

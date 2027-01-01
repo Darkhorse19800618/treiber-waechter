@@ -139,31 +139,32 @@ public sealed partial class DriverBackup(string backupRoot, Action<string>? log 
             {
                 if (RestorePointHelper is { } helper)
                 {
-                    var (exit, output) = Run(helper, $"{SrClient.Argument} \"{description}\"", TimeSpan.FromMinutes(5));
+                    var (exit, output) = Run(helper, $"{SrClient.Argument} \"{description}\"", SrClient.MaxWait + TimeSpan.FromMinutes(5));
                     log?.Invoke($"Wiederherstellungspunkt, direkter Weg: Code {exit}. {output.Trim()}");
-                    if (WaitForRecent(exit == 0 ? 30 : 0) is { } viaApi) return (true, viaApi);
-                    problems.Add(exit == 0 ? "Windows hat den Auftrag angenommen, aber keinen Wiederherstellungspunkt angelegt." : SrClient.Describe(unchecked((uint)exit)));
+                    if (WaitForRecent(exit == 0 ? 10 : 0) is { } viaApi) return (true, viaApi);
+                    problems.Add(exit == -1 ? "Das Anlegen hat zu lange gedauert." : SrClient.Describe(unchecked((uint)exit)));
                 }
 
-                using var restore = new ManagementClass(@"\\.\root\default", "SystemRestore", null);
-                using var input = restore.GetMethodParameters("CreateRestorePoint");
-                input["Description"] = description;
-                input["RestorePointType"] = 10;  // DEVICE_DRIVER_INSTALL
-                input["EventType"] = 100;        // BEGIN_SYSTEM_CHANGE
-                using var output2 = restore.InvokeMethod("CreateRestorePoint", input, null);
-                var code = Convert.ToUInt32(output2?["ReturnValue"] ?? 1u);
-                log?.Invoke($"Wiederherstellungspunkt über WMI: Code {code}.");
-                // Der neue Punkt ist manchmal erst nach einigen Sekunden sichtbar.
-                if (WaitForRecent(60) is { } viaWmi) return (true, viaWmi);
-                if (code != 0) problems.Add(SrClient.Describe(code));
-                else if (problems.Count == 0) problems.Add("Windows hat den Auftrag angenommen, aber keinen Wiederherstellungspunkt angelegt.");
+                try
+                {
+                    var code = CreateViaWmi(description);
+                    log?.Invoke($"Wiederherstellungspunkt über WMI: Code {code}.");
+                    // Der neue Punkt ist manchmal erst nach einigen Sekunden sichtbar.
+                    if (WaitForRecent(code == 0 ? 60 : 0) is { } viaWmi) return (true, viaWmi);
+                    problems.Add(code == 0 ? "Windows hat den Auftrag angenommen, aber keinen Wiederherstellungspunkt angelegt." : SrClient.Describe(code));
+                }
+                catch (COMException ex)
+                {
+                    log?.Invoke($"Wiederherstellungspunkt über WMI: {ex.Message}");
+                    if (problems.Count == 0) problems.Add(ex.Message);
+                }
             }
 
             var reason = RestorePointEvents.Since(started);
             if (reason is not null) problems.Add($"Windows-Protokoll: {reason}");
             problems.Add(before is { } b ? $"Der letzte vorhandene Punkt ist vom {b:dd.MM.yyyy HH:mm}." : "Es gibt bisher keinen Wiederherstellungspunkt.");
             if (reason is null) problems.Add("Bitte prüfen, ob der Computerschutz für Laufwerk C: eingeschaltet ist und genug Speicher hat.");
-            return (false, string.Join(" ", problems.Distinct()));
+            return (false, string.Join(" ", problems.Where(p => p.Length > 0).Distinct()));
         }
         catch (ManagementException ex)
         {
@@ -185,6 +186,24 @@ public sealed partial class DriverBackup(string backupRoot, Action<string>? log 
             }
         }
     }, ct);
+
+    private static uint CreateViaWmi(string description)
+    {
+        using var restore = new ManagementClass(@"\\.\root\default", "SystemRestore", null);
+        using var input = restore.GetMethodParameters("CreateRestorePoint");
+        input["Description"] = description;
+        input["RestorePointType"] = 10;  // DEVICE_DRIVER_INSTALL
+        input["EventType"] = 100;        // BEGIN_SYSTEM_CHANGE
+        using var output = restore.InvokeMethod("CreateRestorePoint", input, null);
+        return Convert.ToUInt32(output?["ReturnValue"] ?? 1u);
+    }
+
+    internal static bool RestorePointExists(long sequence)
+    {
+        using var searcher = new ManagementObjectSearcher(@"\\.\root\default", $"SELECT SequenceNumber FROM SystemRestore WHERE SequenceNumber = {sequence}");
+        using var found = searcher.Get();
+        return found.Count > 0;
+    }
 
     /// <summary>Setzt SystemRestorePointCreationFrequency kurz auf 0 und stellt den alten Zustand danach wieder her.</summary>
     private static IDisposable FrequencyOverride()

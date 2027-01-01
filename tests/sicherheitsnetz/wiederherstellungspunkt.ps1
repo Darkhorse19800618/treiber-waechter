@@ -39,12 +39,21 @@ Leeren
 $regel = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore'
 New-Item $regel -Force | Out-Null; Set-ItemProperty $regel DisableSR 1 -Type DWord
 $d = AlsSystem
-Pruefe 'abgeschaltet: klarer Grund statt Erfolg' ($d -match 'FEHLER nach' -and $d -match '1058')
+Pruefe 'abgeschaltet: klarer Grund statt Erfolg' ($d -match 'FEHLER nach' -and $d -match 'Fehler 1260')
 Remove-Item $regel -Force
 
+# Endet der anlegende Prozess zu früh, verwirft Windows den Punkt. Das muss als Fehler auffallen, nicht als Erfolg.
+Set-ItemProperty $sr SystemRestorePointCreationFrequency 0 -Type DWord
 Leeren
-Set-Service swprv -StartupType Disabled
-$e = AlsSystem
-Pruefe 'Schattenkopie scheitert: Grund aus dem Windows-Protokoll' ($e -match 'OK nach' -or $e -match 'Windows-Protokoll:')
-Set-Service swprv -StartupType Manual
+$p = Start-Process $exe '--wiederherstellungspunkt Abgebrochen' -PassThru -NoNewWindow
+$beginn = Get-Date
+while (-not (Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'System Restore'; Id = 8194; StartTime = $beginn } -ErrorAction SilentlyContinue) -and -not $p.HasExited) { Start-Sleep -Milliseconds 200 }
+Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep 15
+Write-Host "Gegenprobe: nach vorzeitigem Ende $(Punkte) Punkte (erwartet 0)"
+foreach ($i in 1..2) {
+    Leeren
+    & $exe --wiederherstellungspunkt "Lauf $i" | Out-Null
+    Pruefe "Lauf ${i}: Punkt bleibt bestehen" ($LASTEXITCODE -eq 0 -and $(Start-Sleep 10; (Punkte) -eq 1))
+}
 exit $script:fehler
