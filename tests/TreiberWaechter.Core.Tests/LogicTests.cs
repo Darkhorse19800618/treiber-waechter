@@ -103,7 +103,7 @@ public class UpdatePlannerTests
         Assert.Equal(7, s.WaitDays);
         Assert.Equal(24, s.CheckIntervalHours);
         Assert.True(s.RequireRestorePoint);
-        Assert.False(s.AllowBeta);
+        Assert.Empty(s.BetaDevices);
     }
 
     [Fact]
@@ -160,7 +160,11 @@ public class UpdatePlannerTests
     public void Beta_is_skipped_unless_allowed()
     {
         Assert.Equal(DecisionKind.Uebersprungen, UpdatePlanner.Decide(Device(), Offer(beta: true), new Settings(), Now, NoApprovals).Kind);
-        Assert.Equal(DecisionKind.Installieren, UpdatePlanner.Decide(Device(), Offer(beta: true), new Settings { AllowBeta = true }, Now, NoApprovals).Kind);
+        // Ausdrücklich je Gerät erlaubt, und auch dann nie automatisch.
+        Assert.Equal(DecisionKind.Uebersprungen, UpdatePlanner.Decide(Device(), Offer(beta: true), new Settings { BetaDevices = ["anderes"] }, Now, NoApprovals).Kind);
+        var allowed = new Settings { BetaDevices = ["pci\\dev1"], WaitDays = 0 };
+        Assert.Equal(DecisionKind.FreigabeNoetig, UpdatePlanner.Decide(Device(), Offer(beta: true), allowed, Now, NoApprovals).Kind);
+        Assert.Equal(DecisionKind.Installieren, UpdatePlanner.Decide(Device(), Offer(beta: true), allowed, Now, new HashSet<string> { "wu:A" }).Kind);
     }
 
     [Fact]

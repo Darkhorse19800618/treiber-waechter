@@ -47,6 +47,12 @@ Ist zu einer Treiberversion ein ernstes Problem bekannt, wird sie nicht von selb
 installiert. Das Gerät zeigt "Bekanntes Problem, bitte entscheiden" und den Grund.
 "Mehr zum Problem" öffnet die Quelle im Browser.
 
+Beta-Treiber
+------------
+Vorabversionen werden nur angeboten, wenn du sie für ein Gerät erlaubst: Gerät
+auswählen, "Beta-Treiber erlauben". Sie werden nie von selbst installiert, auch nicht
+über "Alle installieren". Bisher gibt es sie nur für NVIDIA-Grafikkarten.
+
 Wenn ein Treiber Probleme macht
 -------------------------------
 Reiter "Sicherungen": Gerät auswählen, "Auf diese Version zurücksetzen".

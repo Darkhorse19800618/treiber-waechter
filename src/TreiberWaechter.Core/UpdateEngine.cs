@@ -212,12 +212,17 @@ public sealed class UpdateEngine
 
         foreach (var device in devices.OrderBy(d => d.DeviceClass).ThenBy(d => d.Name))
         {
-            var usable = offers.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)).ToList();
+            // Beta-Treiber gibt es nur für Geräte, bei denen der Nutzer sie erlaubt hat (F18).
+            var allowed = offers.Where(o => !o.IsBeta || settings.IsBetaAllowed(device.InstanceId)).ToList();
+            var usable = allowed.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)).ToList();
             var gaveUp = usable.Where(o => GaveUp(state, device, o)).ToList();
             var candidates = usable.Except(gaveUp).ToList();
-            // Lieber eine etwas ältere Version ohne bekanntes Problem als die neueste mit einem.
-            var offer = UpdatePlanner.PickBest(device, candidates.Where(o => !offerProblems.ContainsKey(o.Key)), RankOf)
-                        ?? UpdatePlanner.PickBest(device, candidates, RankOf);
+            // Lieber eine etwas ältere Version ohne bekanntes Problem als die neueste mit einem. Fertige Versionen gehen vor,
+            // damit eine erlaubte Beta das Gerät nie von den normalen Updates abschneidet.
+            DriverOffer? Best(bool beta, bool problem) =>
+                UpdatePlanner.PickBest(device, candidates.Where(o => o.IsBeta == beta && offerProblems.ContainsKey(o.Key) == problem), RankOf);
+            var beta = Best(beta: true, problem: false);
+            var offer = Best(beta: false, problem: false) ?? beta ?? Best(beta: false, problem: true) ?? Best(beta: true, problem: true);
             var decision = offer is null ? null : UpdatePlanner.Decide(device, offer, settings, now, approved, firstSeen.GetValueOrDefault(offer.Key));
             if (decision is { Kind: not DecisionKind.Uebersprungen } && !approved.Contains(offer!.Key) && offerProblems.ContainsKey(offer.Key))
                 decision = new(DecisionKind.BekanntesProblem,
@@ -229,8 +234,10 @@ public sealed class UpdateEngine
             if (offer is not null && decision is not null) plan.Add((device, offer, decision));
             var dto = ToDto(device, offer, decision, settings);
             if (dto.OfferKey is { } shown) dto = dto with { OfferProblem = offerProblems.GetValueOrDefault(shown) };
+            if (dto.OfferKey is not null && offer is { IsBeta: false } && beta is not null && DriverVersion.Parse(beta.DriverVersion) > DriverVersion.Parse(offer.DriverVersion))
+                dto = dto with { Note = $"{dto.Note} Danach wird die Beta-Version {beta.DriverVersion} angeboten.".TrimStart() };
             AnnounceInstalledProblem(dto, settings);
-            if (offer is null && dto.Note is null && UpdatePlanner.NewerButLessSpecific(device, offers) is { } blocked)
+            if (offer is null && dto.Note is null && UpdatePlanner.NewerButLessSpecific(device, allowed) is { } blocked)
                 dto = dto with
                 {
                     Note = $"Version {blocked.DriverVersion} gefunden, aber Windows behält den installierten Treiber, weil er genauer zu diesem Gerät passt " +
@@ -670,10 +677,12 @@ public sealed class UpdateEngine
     {
         if (_status.Devices.FirstOrDefault(d => Same(d.OfferKey, offerKey) && d.OfferProblem is not null)?.OfferProblem is { } problem)
         {
-            if (!despiteProblem) return;
+            if (!despiteProblem) return; // „Alle installieren“
             var known = $"{offerKey}|{problem.Id}";
             _state.Update(s => s with { AcknowledgedProblems = [.. s.AcknowledgedProblems.Where(k => k != known).TakeLast(199), known] });
         }
+        // Auch Beta-Treiber nur einzeln, nie über „Alle installieren“.
+        if (!despiteProblem && _status.Devices.Any(d => Same(d.OfferKey, offerKey) && d.OfferIsBeta)) return;
         _state.Update(s => s with
         {
             ApprovedOffers = s.ApprovedOffers.Contains(offerKey) ? s.ApprovedOffers : [.. s.ApprovedOffers, offerKey],
@@ -721,7 +730,7 @@ public sealed class UpdateEngine
                     ? d with
                     {
                         State = d.State is DeviceState.Problem or DeviceState.KeinTreiber ? d.State : DeviceState.Aktuell,
-                        OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferProblem = null,
+                        OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferIsBeta = false, OfferProblem = null,
                         Note = $"Version {d.OfferVersion} ausgeschlossen, der installierte Treiber bleibt.",
                     }
                     : d).ToList(),
@@ -740,6 +749,37 @@ public sealed class UpdateEngine
         RecomputeStates();
     }
 
+    /// <summary>Erlaubt Beta-Treiber für ein Gerät oder nimmt das zurück (F18). Ein schon installierter Beta-Treiber bleibt.</summary>
+    public void AllowBeta(string instanceId, bool allowed)
+    {
+        // Eine noch offene Freigabe verfällt mit dem Abschalten, sonst würde sie beim nächsten Einschalten ohne Klick wirken.
+        if (!allowed && _status.Devices.FirstOrDefault(d => Same(d.InstanceId, instanceId)) is { OfferIsBeta: true, OfferKey: { } key })
+            _state.Update(s => s with { ApprovedOffers = s.ApprovedOffers.Where(k => !Same(k, key)).ToList() });
+        _settings.Update(s =>
+        {
+            var others = s.Normalized().BetaDevices.Where(i => !Same(i, instanceId));
+            return s.Normalized() with { BetaDevices = allowed ? [.. others, instanceId] : [.. others] };
+        });
+        _status = _status with
+        {
+            Devices = _status.Devices.Select(d => !Same(d.InstanceId, instanceId) ? d
+                : allowed || !d.OfferIsBeta ? d with { BetaAllowed = allowed }
+                : d with
+                {
+                    BetaAllowed = false,
+                    State = d.State is DeviceState.Problem or DeviceState.KeinTreiber or DeviceState.Ausgeschlossen ? d.State : DeviceState.Aktuell,
+                    OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferIsBeta = false, OfferProblem = null, Note = null,
+                }).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// Speichert die Einstellungen aus dem Einstellungsfenster. Ausschlüsse und Beta-Erlaubnis haben eigene Befehle und können sich
+    /// geändert haben, seit das Fenster geladen wurde; dafür gilt immer der Stand des Dienstes.
+    /// </summary>
+    public void SaveSettingsFromUi(Settings settings) =>
+        _settings.Update(s => settings.Normalized() with { Exclusions = s.Normalized().Exclusions, BetaDevices = s.Normalized().BetaDevices });
+
     /// <summary>Liest die Geräte neu ein, ohne online zu suchen (z. B. beim Start des Dienstes).</summary>
     public async Task RefreshDevicesAsync(CancellationToken ct, bool ownChanges = false)
     {
@@ -753,7 +793,7 @@ public sealed class UpdateEngine
             var dto = ToDto(d, null, null, settings);
             // Bekannte Angebote behalten, solange der Treiber sich nicht geändert hat.
             if (previous.TryGetValue(d.InstanceId, out var old) && old.OfferKey is not null && old.Version == dto.Version && dto.State == DeviceState.Aktuell)
-                dto = dto with { State = old.State, OfferKey = old.OfferKey, OfferTitle = old.OfferTitle, OfferVersion = old.OfferVersion, OfferDate = old.OfferDate, OfferProblem = old.OfferProblem, Note = old.Note };
+                dto = dto with { State = old.State, OfferKey = old.OfferKey, OfferTitle = old.OfferTitle, OfferVersion = old.OfferVersion, OfferDate = old.OfferDate, OfferIsBeta = old.OfferIsBeta, OfferProblem = old.OfferProblem, Note = old.Note };
             // Ein Konflikt ist auch ohne neue Suche entscheidbar (z. B. gleich nach dem Neustart).
             else if (dto.State == DeviceState.Aktuell && conflicts.TryGetValue(d.InstanceId, out var c))
                 dto = ShowConflict(d, dto, c);
@@ -981,7 +1021,7 @@ public sealed class UpdateEngine
         _status = _status with
         {
             Devices = _status.Devices.Select(d => Same(d.InstanceId, device.InstanceId) && d.OfferKey == offerKey
-                ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferProblem = null, Note = $"Version {version} nicht übernommen: {reason}" }
+                ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferIsBeta = false, OfferProblem = null, Note = $"Version {version} nicht übernommen: {reason}" }
                 : d).ToList(),
         };
     }
@@ -1063,7 +1103,7 @@ public sealed class UpdateEngine
         {
             Devices = _status.Devices.Select(d => Same(d.InstanceId, device.InstanceId)
                 ? GaveUp(state, device, offer)
-                    ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferProblem = null, Note = note }
+                    ? d with { State = DeviceState.Aktuell, OfferKey = null, OfferTitle = null, OfferVersion = null, OfferDate = null, OfferIsBeta = false, OfferProblem = null, Note = note }
                     : d with { Note = note }
                 : d).ToList(),
         };
@@ -1116,6 +1156,8 @@ public sealed class UpdateEngine
         DriverDate = d.Driver?.Date,
         Provider = d.Driver?.Provider,
         InstalledProblem = ProblemOf(d, d.Driver?.Version),
+        BetaAllowed = settings.IsBetaAllowed(d.InstanceId),
+        OfferIsBeta = decision is { Kind: not DecisionKind.Uebersprungen } && offer?.IsBeta == true,
         State = UpdatePlanner.StateFor(d, decision?.Kind == DecisionKind.Uebersprungen ? null : decision, settings),
         OfferKey = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Key,
         OfferTitle = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Title,

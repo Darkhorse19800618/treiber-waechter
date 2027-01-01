@@ -26,6 +26,9 @@ internal static class Texts
         _ => s.ToString(),
     };
 
+    public static string State(DeviceStatusDto d) =>
+        d is { OfferIsBeta: true, State: DeviceState.FreigabeNoetig } ? "Beta verfügbar" : State(d.State);
+
     public static Color StateColor(DeviceState s) => s switch
     {
         DeviceState.UpdateVerfuegbar or DeviceState.FreigabeNoetig => Color.FromArgb(0, 90, 170),
@@ -41,6 +44,7 @@ internal static class Texts
     {
         d.OfferProblem is { } o ? $"⚠ Version {d.OfferVersion}: {o.Text}" : null,
         d.Note,
+        d is { BetaAllowed: true, OfferIsBeta: false } ? "Beta-Treiber erlaubt." : null,
         d.InstalledProblem is { } i ? $"⚠ Installierte Version {d.Version}: {i.Text}" : null,
     }.Where(t => !string.IsNullOrEmpty(t)));
 

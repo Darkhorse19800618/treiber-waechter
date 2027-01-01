@@ -27,6 +27,7 @@ internal sealed class MainForm : Form
     private readonly Button _excludeVersion = new() { Text = "Diese Version ausschließen", AutoSize = true, Enabled = false };
     private readonly Button _excludeDevice = new() { Text = "Gerät ausschließen", AutoSize = true, Enabled = false };
 
+    private readonly Button _beta = new() { Text = "Beta-Treiber erlauben …", AutoSize = true, Enabled = false };
     private readonly Button _problemInfo = new() { Text = "Mehr zum Problem …", AutoSize = true, Enabled = false };
 
     private readonly ListView _history = NewList(("Zeit", 120), ("Art", 110), ("Gerät", 240), ("Alt", 100), ("Neu", 100), ("Meldung", 480));
@@ -61,7 +62,7 @@ internal sealed class MainForm : Form
         top.Controls.Add(_status, 0, 0);
         top.Controls.Add(_checkNow, 1, 0);
 
-        _tabs.TabPages.Add(Page("Geräte", _devices, _onlyAction, _install, _installAll, _excludeVersion, _excludeDevice, _problemInfo));
+        _tabs.TabPages.Add(Page("Geräte", _devices, _onlyAction, _install, _installAll, _excludeVersion, _excludeDevice, _beta, _problemInfo));
         _tabs.TabPages.Add(Page("Verlauf", _history, _export));
         _tabs.TabPages.Add(Page("Sicherungen", _backups, _rollback));
         var settingsPage = new TabPage("Einstellungen") { Padding = new Padding(8) };
@@ -90,6 +91,7 @@ internal sealed class MainForm : Form
             if (Selected() is { OfferKey: { } key } d &&
                 Confirm((d.State == DeviceState.Konflikt ? $"Version {d.Version} wurde nicht vom Treiber-Wächter eingerichtet. Tauscht Windows sie danach wieder, fragt der Treiber-Wächter erneut.\n\n" : "") +
                         (d.OfferProblem is { } p ? $"⚠ Zu dieser Version ist ein Problem bekannt:\n{p.Text}\n\n" : "") +
+                        (d.OfferIsBeta ? "Das ist ein Beta-Treiber, also eine Vorabversion. Er kann Fehler haben, die es in der fertigen Version nicht gibt.\n\n" : "") +
                         $"„{d.OfferTitle}“ für {d.Name} jetzt installieren?\n\nVorher werden der bisherige Treiber und ein Wiederherstellungspunkt gesichert."))
                 await Run(ServiceClient.SendAsync(Commands.Approve, key));
         };
@@ -105,6 +107,16 @@ internal sealed class MainForm : Form
         {
             if (Selected() is { OfferKey: { } key } d)
                 await Run(ServiceClient.SendAsync(Commands.ExcludeOffer, new ExcludeRequest(d.InstanceId, key)));
+        };
+        _beta.Click += async (_, _) =>
+        {
+            if (Selected() is not { } d) return;
+            if (d.BetaAllowed
+                ? Confirm($"Für {d.Name} keine Beta-Treiber mehr anbieten?\n\nEin schon installierter Beta-Treiber bleibt, bis es eine neuere fertige Version gibt. " +
+                          "Zurück zur vorherigen Version geht es unter „Sicherungen“.")
+                : Confirm($"Für {d.Name} auch Beta-Treiber anbieten?\n\nBeta-Treiber sind Vorabversionen des Herstellers. Sie beheben manchmal Fehler früher, können aber selbst welche haben. " +
+                          "Sie werden nie von selbst installiert, du entscheidest jedes Mal.\n\nBisher gibt es Beta-Treiber nur für NVIDIA-Grafikkarten, und auch dort nicht immer."))
+                await Run(ServiceClient.SendAsync(Commands.AllowBeta, new BetaRequest(d.InstanceId, !d.BetaAllowed)));
         };
         _problemInfo.Click += (_, _) =>
         {
@@ -127,7 +139,7 @@ internal sealed class MainForm : Form
         _devices.DoubleClick += (_, _) =>
         {
             if (Selected() is { } d && Texts.Note(d) is { Length: > 0 } note)
-                MessageBox.Show(this, $"{d.Name}\nInstalliert: {d.Version}{(d.OfferVersion is null ? "" : $"\nVerfügbar: {d.OfferVersion}")}\n\n{note}", Texts.State(d.State), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, $"{d.Name}\nInstalliert: {d.Version}{(d.OfferVersion is null ? "" : $"\nVerfügbar: {d.OfferVersion}")}\n\n{note}", Texts.State(d), MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         _backups.SelectedIndexChanged += (_, _) => _rollback.Enabled = _backups.SelectedItems.Count == 1;
         _rollback.Click += async (_, _) =>
@@ -293,8 +305,8 @@ internal sealed class MainForm : Form
                     Texts.DeviceClass(d.DeviceClass),
                     d.Version ?? "–",
                     Texts.Date(d.DriverDate),
-                    Texts.State(d.State),
-                    d.OfferVersion ?? (d.OfferKey is null ? "" : "neuer"),
+                    Texts.State(d),
+                    d.OfferIsBeta ? $"{d.OfferVersion} (Beta)" : d.OfferVersion ?? (d.OfferKey is null ? "" : "neuer"),
                     Texts.Note(d),
                 ], lvg) { Tag = d, ForeColor = Texts.StateColor(d.State), UseItemStyleForSubItems = true, ToolTipText = Texts.Note(d) };
                 _devices.Items.Add(item);
@@ -315,14 +327,16 @@ internal sealed class MainForm : Form
         _installAll.Text = OpenOffers().Count is var n and > 0 ? $"Alle installieren ({n})" : "Alle installieren";
         _excludeVersion.Enabled = d is { OfferKey: not null };
         _excludeVersion.Text = d?.State == DeviceState.Konflikt ? "Installierte Version behalten" : "Diese Version ausschließen";
+        _beta.Enabled = d is not null && d.State != DeviceState.Ausgeschlossen;
+        _beta.Text = d?.BetaAllowed == true ? "Beta-Treiber nicht mehr anbieten" : "Beta-Treiber erlauben …";
         _problemInfo.Enabled = d is { OfferProblem: not null } or { InstalledProblem: not null };
         _excludeDevice.Enabled = d is not null;
         _excludeDevice.Text = d?.State == DeviceState.Ausgeschlossen ? "Ausschluss aufheben" : "Gerät ausschließen";
     }
 
-    /// <summary>Alle angebotenen Updates, die man selbst freigeben kann (nicht ausgeschlossen).</summary>
+    /// <summary>Alle angebotenen Updates, die man zusammen freigeben kann (nicht ausgeschlossen, keine Beta-Treiber).</summary>
     private List<DeviceStatusDto> OpenOffers() =>
-        _lastStatus?.Devices.Where(d => d.OfferKey is not null && d.State is DeviceState.UpdateVerfuegbar or DeviceState.Wartezeit or DeviceState.FreigabeNoetig).ToList() ?? [];
+        _lastStatus?.Devices.Where(d => d is { OfferKey: not null, OfferIsBeta: false } && d.State is DeviceState.UpdateVerfuegbar or DeviceState.Wartezeit or DeviceState.FreigabeNoetig).ToList() ?? [];
 
     private DeviceStatusDto? Selected() =>
         _devices.SelectedItems.Count == 1 ? _devices.SelectedItems[0].Tag as DeviceStatusDto : null;

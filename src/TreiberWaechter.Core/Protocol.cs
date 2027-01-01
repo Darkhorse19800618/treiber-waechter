@@ -17,6 +17,10 @@ public sealed record DeviceStatusDto
     public string? OfferTitle { get; init; }
     public string? OfferVersion { get; init; }
     public DateTime? OfferDate { get; init; }
+    /// <summary>Das Angebot ist eine Vorabversion (F18).</summary>
+    public bool OfferIsBeta { get; init; }
+    /// <summary>Der Nutzer hat für dieses Gerät Beta-Treiber erlaubt.</summary>
+    public bool BetaAllowed { get; init; }
     public string? Note { get; init; }
     /// <summary>Bekanntes Problem der angebotenen Version (F19).</summary>
     public ProblemNotice? OfferProblem { get; init; }
@@ -68,6 +72,7 @@ public static class Commands
     public const string ExcludeDevice = "geraet-ausschliessen";
     public const string ExcludeOffer = "version-ausschliessen";
     public const string RemoveExclusion = "ausschluss-entfernen";
+    public const string AllowBeta = "beta-erlauben";
     public const string UpdateProgram = "programm-aktualisieren";
     public const string UserBusy = "nutzer-beschaeftigt";
 }
@@ -83,6 +88,8 @@ public sealed record PipeResponse(bool Ok, string? Message = null, JsonElement? 
 }
 
 public sealed record ExcludeRequest(string InstanceId, string? OfferKey);
+
+public sealed record BetaRequest(string InstanceId, bool Allowed);
 
 public static class PipeNames
 {

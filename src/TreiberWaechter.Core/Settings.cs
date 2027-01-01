@@ -41,13 +41,15 @@ public sealed record Settings
     /// <summary>Der Treiber-Wächter hält sich selbst aktuell (F20).</summary>
     public bool AutoUpdateProgram { get; init; } = true;
 
-    /// <summary>Beta-Treiber zulassen (F18, Kann). Aus.</summary>
-    public bool AllowBeta { get; init; }
+    /// <summary>Geräte (Instanz-IDs), für die der Nutzer Beta-Treiber ausdrücklich erlaubt hat (F18). Sonst werden keine angeboten.</summary>
+    public List<string> BetaDevices { get; init; } = [];
 
     public List<Exclusion> Exclusions { get; init; } = [];
 
     public UpdateMode ModeFor(string deviceClass) =>
         ModeByClass.TryGetValue(deviceClass ?? "", out var mode) ? mode : Mode;
+
+    public bool IsBetaAllowed(string instanceId) => BetaDevices.Any(i => Same(i, instanceId));
 
     public bool IsDeviceExcluded(string instanceId) =>
         Exclusions.Any(e => e.OfferKey is null && Same(e.InstanceId, instanceId));
@@ -67,6 +69,7 @@ public sealed record Settings
         MinBatteryPercentForInstall = Math.Clamp(MinBatteryPercentForInstall, 10, 101),
         ModeByClass = new Dictionary<string, UpdateMode>(ModeByClass ?? [], StringComparer.OrdinalIgnoreCase),
         Exclusions = Exclusions ?? [],
+        BetaDevices = BetaDevices ?? [],
     };
 
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

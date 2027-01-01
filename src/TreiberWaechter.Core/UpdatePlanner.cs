@@ -20,13 +20,17 @@ public static class UpdatePlanner
         if (settings.IsOfferExcluded(device.InstanceId, offer))
             return new(DecisionKind.Uebersprungen, "Diese Treiberversion ist ausgeschlossen.");
 
-        if (offer.IsBeta && !settings.AllowBeta)
-            return new(DecisionKind.Uebersprungen, "Beta-Treiber sind nicht zugelassen.");
+        if (offer.IsBeta && !settings.IsBetaAllowed(device.InstanceId))
+            return new(DecisionKind.Uebersprungen, "Beta-Treiber sind für dieses Gerät nicht erlaubt.");
 
         if (!DriverVersion.IsNewer(offer, device.Driver))
             return new(DecisionKind.Uebersprungen, "Der installierte Treiber ist gleich alt oder neuer.");
 
         var approved = approvedOfferKeys.Contains(offer.Key);
+
+        // Eine Vorabversion wird nie von selbst installiert, auch nicht im Automatikmodus (F18).
+        if (offer.IsBeta && !approved)
+            return new(DecisionKind.FreigabeNoetig, "Beta-Treiber (Vorabversion). Er wird nur installiert, wenn du auf „Jetzt installieren“ klickst.");
 
         // Die Wartezeit gilt nur für die automatische Installation. Wer ausdrücklich freigibt, entscheidet selbst.
         // Sie läuft ab dem ersten Fund auf diesem PC, frühestens aber ab der Veröffentlichung des Treibers.

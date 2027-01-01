@@ -66,14 +66,29 @@ Neuer Eintrag: Versionen so, wie Windows sie zeigt (NVIDIA 595.59 = `32.0.15.955
 Kennungen, `url` als Beleg. `confirmed` nur auf `true`, wenn Hersteller oder Microsoft das Problem bestätigen. Optional `fixedIn`,
 `minOsBuild` und `maxOsBuild`.
 
+## Beta-Treiber (F18)
+
+Vorabversionen gibt es nur für Geräte, bei denen der Nutzer sie erlaubt hat (`Settings.BetaDevices`), und sie werden nie von selbst
+installiert. Fertige Versionen gehen vor; die Beta kommt erst an die Reihe, wenn keine neuere fertige Version ohne bekanntes Problem da ist.
+
+Der Prüfdienst schreibt sie in eine eigene signierte Liste (`beta-liste.json` im Zweig `liste`), weil Programmversionen bis 0.11.0 eine
+Beta in der normalen Liste statt des fertigen Treibers auswählen und dann gar nichts anbieten würden. Quellen:
+
+- NVIDIA: Betas aus der Treibersuche von NVIDIA kommen automatisch in die Liste (nur Desktop-Grafikkarten). Hotfix-Treiber meldet diese
+  Suche nicht, und die Hotfix-Seiten verbieten automatische Abrufe. Deshalb stehen sie von Hand in `pruefdienst/beta.json`. Einträge, die
+  nicht neuer sind als der fertige Treiber, überspringt der Prüfdienst.
+- Intel: Beta-Grafiktreiber gibt es nur als Installationsprogramm, das Windows nicht entpacken kann. AMD weist Downloads ab. Die
+  Kataloge von Microsoft, Lenovo, Dell, HP und ASUS kennzeichnen keine Betas.
+
+Auch für Betas gelten WHQL-Signatur, Sperrliste und SHA-256.
+
 ## Stand gegenüber dem Lastenheft
 
-Umgesetzt: F01–F16 und F17 (Export), F19, F20, N01, N02 (Sperrliste: `DriverBlocklist`, Prüfdienst und PC-Herstellerpakete), N03, N04, N05, N06, N08, N09, N10, N12.
+Umgesetzt: F01–F16 und F17 (Export), F18, F19, F20, N01, N02 (Sperrliste: `DriverBlocklist`, Prüfdienst und PC-Herstellerpakete), N03, N04, N05, N06, N08, N09, N10, N12.
 
 Noch offen:
 
 - **N11** nur teilweise: Hersteller in der Treiberliste lassen sich ohne neue Programmversion ergänzen, eigene Kataloge von PC-Herstellern nicht.
-- **F18** Beta-Treiber.
 - Digitale Signatur des Programms (SmartScreen). Das Setup-Programm gibt es seit 0.9.0.
 - **N07** auf Pascals PCs nachmessen. Auf dem Windows-Rechner von GitHub prüft der Ablauf „Verbrauch“ die Grenzwerte
   (30.12.2026: Dienst und Symbol zusammen 0,05 % CPU, 13 bis 17 MB; vorher 121 MB).
