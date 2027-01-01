@@ -24,18 +24,25 @@ internal sealed class PackageMemory(IReadOnlyDictionary<string, PackageRecord> p
     public static readonly TimeSpan KeepUnseen = TimeSpan.FromDays(14);
 
     private readonly Dictionary<string, PackageRecord> _previous = new(previous, StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _previousIds = previousEntries.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _previousMinOsBuild = previousEntries.GroupBy(e => e.Id, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(g => g.Key, g => g.First().MinOsBuild, StringComparer.OrdinalIgnoreCase);
 
     public Dictionary<string, PackageRecord> Current { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Wurde das Paket gegen die heutige Sperrliste geprüft? Sonst wird es neu geladen und geprüft.</summary>
     public bool IsChecked(string key) => _previous.TryGetValue(key, out var r) && r.Blocklist == blocklist;
 
-    /// <summary>Gleicher Inhalt wie ein anderes Paket, das noch auf der Liste steht.</summary>
-    public bool IsCoveredDuplicate(string key) => _previous.TryGetValue(key, out var r) && r.DuplicateOf.Count > 0 && r.DuplicateOf.All(_previousIds.Contains);
+    /// <summary>Gleicher Inhalt für dieselben Windows-Versionen wie ein anderes Paket, das noch auf der Liste steht.</summary>
+    public bool IsCoveredDuplicate(string key, int minOsBuild) => IsDuplicate(key, out var r) && Covers(r, minOsBuild);
 
     /// <summary>Das Paket, dessen Inhalt hier fehlt, weil ein anderes ihn mitbrachte, ist weg: neu laden.</summary>
-    public bool LostItsDuplicate(string key) => _previous.TryGetValue(key, out var r) && r.DuplicateOf.Count > 0 && !r.DuplicateOf.All(_previousIds.Contains);
+    public bool LostItsDuplicate(string key, int minOsBuild) => IsDuplicate(key, out var r) && !Covers(r, minOsBuild);
+
+    private bool IsDuplicate(string key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PackageRecord? record) =>
+        _previous.TryGetValue(key, out record) && record.DuplicateOf.Count > 0;
+
+    private bool Covers(PackageRecord record, int minOsBuild) =>
+        record.DuplicateOf.All(id => _previousMinOsBuild.TryGetValue(id, out var build) && build == minOsBuild);
 
     public bool MayKeepUnseen(string key) =>
         now - (_previous.TryGetValue(key, out var r) ? r.LastSeenUtc : previousListUtc) <= KeepUnseen;
@@ -60,6 +67,15 @@ internal sealed class PackageMemory(IReadOnlyDictionary<string, PackageRecord> p
     {
         if (Current.TryGetValue(key, out var r)) Current[key] = r with { DuplicateOf = r.DuplicateOf.Union(coveredBy, StringComparer.OrdinalIgnoreCase).ToList() };
     }
+
+    /// <summary>
+    /// Woran doppelte Einträge zu erkennen sind. Die Windows-Version gehört dazu: Der Katalog führt dasselbe Paket oft
+    /// einmal für Windows 10 und einmal für Windows 11, und ohne den ersten Eintrag fehlt der Treiber unter Windows 10.
+    /// </summary>
+    public static (string Sha256, string InfPath, int MinOsBuild) ContentKey(CatalogEntry entry) =>
+        (entry.Sha256, entry.InfPath.ToLowerInvariant(), entry.MinOsBuild);
+
+    public static int MinOsBuildOf(string products) => products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase) ? 19045 : 22000;
 
     /// <summary>Kennung des Katalogpakets in einem Listeneintrag („muc2-{Kennung}-{INF}“), sonst null.</summary>
     public static string? UpdateIdOf(CatalogEntry entry) =>

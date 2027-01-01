@@ -46,11 +46,30 @@ public class PackageMemoryTests
     public void A_duplicate_is_needed_again_when_the_other_package_is_gone()
     {
         var covered = Memory((A, new() { DuplicateOf = [$"muc2-{B}-x"] }));
-        Assert.True(covered.IsCoveredDuplicate(A));
-        Assert.False(covered.LostItsDuplicate(A));
+        Assert.True(covered.IsCoveredDuplicate(A, Entry(B).MinOsBuild));
+        Assert.False(covered.LostItsDuplicate(A, Entry(B).MinOsBuild));
         var lost = Memory((A, new() { DuplicateOf = ["muc2-weg-x"] }));
-        Assert.False(lost.IsCoveredDuplicate(A));
-        Assert.True(lost.LostItsDuplicate(A));
+        Assert.False(lost.IsCoveredDuplicate(A, Entry(B).MinOsBuild));
+        Assert.True(lost.LostItsDuplicate(A, Entry(B).MinOsBuild));
         Assert.Equal(B, PackageMemory.UpdateIdOf(Entry(B)));
+    }
+
+    [Fact]
+    public void The_same_package_for_Windows_10_and_Windows_11_is_no_duplicate()
+    {
+        var windows10 = Entry(A) with { Sha256 = "AA", InfPath = "x.inf", MinOsBuild = PackageMemory.MinOsBuildOf("Windows 10, version 22H2 and Later") };
+        var windows11 = Entry(B) with { Sha256 = "AA", InfPath = "X.INF", MinOsBuild = PackageMemory.MinOsBuildOf("Windows 11 Client, version 24H2") };
+        Assert.NotEqual(PackageMemory.ContentKey(windows10), PackageMemory.ContentKey(windows11));
+        Assert.Equal(PackageMemory.ContentKey(windows11), PackageMemory.ContentKey(windows11 with { Id = "anderes", InfPath = "x.inf" }));
+    }
+
+    [Fact]
+    public void A_package_for_Windows_10_is_loaded_again_when_only_Windows_11_is_covered()
+    {
+        // So stand es nach dem Lauf vom 01.01.2027 in gesehen.json; diese Pakete müssen von selbst zurückkommen.
+        var memory = Memory((A, new() { DuplicateOf = [$"muc2-{B}-x"] }));
+        var other = Entry(B).MinOsBuild == 19045 ? 22000 : 19045;
+        Assert.False(memory.IsCoveredDuplicate(A, other));
+        Assert.True(memory.LostItsDuplicate(A, other));
     }
 }

@@ -116,7 +116,7 @@ foreach (var term in queries)
                 stillEmpty.Add(hit.UpdateId);
                 continue;
             }
-            if (memory.IsCoveredDuplicate(hit.UpdateId) && memory.IsChecked(hit.UpdateId) && !HasPrevious(hit.UpdateId))
+            if (memory.IsCoveredDuplicate(hit.UpdateId, PackageMemory.MinOsBuildOf(hit.Products)) && memory.IsChecked(hit.UpdateId) && !HasPrevious(hit.UpdateId))
             {
                 memory.Remember(hit.UpdateId, seen: true, checkedNow: false, term.MaxAgeYears);
                 continue;
@@ -170,7 +170,7 @@ foreach (var group in (previous?.Entries ?? []).Where(e => PackageMemory.UpdateI
     kept += again.Count;
 }
 
-// Doppelte (gleiches Paket, gleiche INF; der Katalog führt dasselbe Paket oft für mehrere Windows-Versionen) entfernen, ältere als 2 Jahre weglassen.
+// Doppelte (gleiches Paket, gleiche INF, gleiche Windows-Version) entfernen, ältere als 2 Jahre weglassen.
 // NVIDIA direkt: aktueller Grafiktreiber je Grafikchip (Desktop und Notebook).
 var nvidia = new NvidiaClient(http);
 var nvidiaChips = queries.Select(q => System.Text.RegularExpressions.Regex.Match(q.Query, @"VEN_10DE&DEV_([0-9A-F]{4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
@@ -286,7 +286,7 @@ foreach (var beta in BetaPackage.Worthwhile(betas, nvidiaPackages.Values.Select(
 entries = entries.Select(e => e with { HardwareIds = OnlyMatchingSubsystems(e.HardwareIds).Where(h => !h.StartsWith("UEFI\\", StringComparison.OrdinalIgnoreCase)).ToList() }).Where(e => e.HardwareIds.Count > 0).ToList();
 var blockedPackages = (previous?.BlockedSha256 ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
 entries = entries.Where(e => !blockedPackages.Contains(e.Sha256)).ToList();
-entries = entries.GroupBy(e => (e.Sha256, e.InfPath.ToLowerInvariant())).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-maxAge.GetValueOrDefault(e.Id, 2))).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
+entries = entries.GroupBy(PackageMemory.ContentKey).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-maxAge.GetValueOrDefault(e.Id, 2))).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ThenByDescending(e => e.MinOsBuild).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
 
 var catalog = new DriverCatalog
 {
@@ -311,12 +311,12 @@ using (var key = ECDsa.Create())
 }
 // Pakete, die nach allen Filtern nichts zur Liste beitragen (zu alt, doppelt, nur fremde Baugruppen), ebenfalls merken,
 // sonst würden sie jeden Tag neu geladen.
-var finalIds = entries.ToDictionary(e => (e.Sha256, e.InfPath.ToLowerInvariant()), e => e.Id);
+var finalIds = entries.ToDictionary(PackageMemory.ContentKey, e => e.Id);
 var finalSet = finalIds.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
 foreach (var (updateId, found) in checkedThisRun)
 {
     // Steht derselbe Inhalt unter einem anderen Paket auf der Liste, das merken: Fällt jenes weg, wird dieses wieder gebraucht.
-    var coveredBy = found.Where(e => !finalSet.Contains(e.Id)).Select(e => finalIds.GetValueOrDefault((e.Sha256, e.InfPath.ToLowerInvariant()))).OfType<string>().ToList();
+    var coveredBy = found.Where(e => !finalSet.Contains(e.Id)).Select(e => finalIds.GetValueOrDefault(PackageMemory.ContentKey(e))).OfType<string>().ToList();
     memory.MarkDuplicate(updateId, coveredBy);
     if (coveredBy.Count == 0 && !found.Any(e => finalSet.Contains(e.Id))) stillEmpty.Add(updateId);
 }
@@ -350,7 +350,7 @@ async Task<List<CatalogEntry>?> ReuseOrCheckAsync(CatalogHit hit, SearchTerm ter
     var old = previousByUpdate[hit.UpdateId].ToList();
     var found = old;
     var fresh = false;
-    if (old.Count == 0 || !memory.IsChecked(hit.UpdateId) || memory.LostItsDuplicate(hit.UpdateId))
+    if (old.Count == 0 || !memory.IsChecked(hit.UpdateId) || memory.LostItsDuplicate(hit.UpdateId, PackageMemory.MinOsBuildOf(hit.Products)))
     {
         if (started.Elapsed > budget)
         {
@@ -468,7 +468,7 @@ async Task CheckCabAsync(string url, string dir, CatalogHit hit, SearchTerm term
             Size = size,
             PackageType = "cab",
             InfPath = relative,
-            MinOsBuild = hit.Products.Contains("Windows 10", StringComparison.OrdinalIgnoreCase) ? 19045 : 22000,
+            MinOsBuild = PackageMemory.MinOsBuildOf(hit.Products),
         });
     }
 }
