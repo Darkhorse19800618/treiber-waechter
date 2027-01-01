@@ -38,6 +38,7 @@ Pruefe 'Setup meldet Erfolg' ((Setup '0.0.1') -eq 0)
 Warte 'Version 0.0.1 läuft' { (Version) -eq '0.0.1' }
 Pruefe 'Startmenü' (Test-Path $link)
 Pruefe 'Autostart' ((Get-ItemProperty $autostart).TreiberWaechter -eq "`"$ziel\TreiberWaechter.exe`" --hintergrund")
+Pruefe 'Lizenztexte im Programmordner' (@('LIZENZEN', 'NET-MIT', 'NET-Drittanbieter', 'Microsoft-NET-Library', 'NSIS' | Where-Object { -not (Test-Path "$ziel\lizenzen\$_.txt") }).Count -eq 0)
 Pruefe 'Version unter Apps' ((Get-ItemProperty $apps).DisplayVersion -eq '0.0.1')
 
 Write-Host '--- Über eine laufende Version'

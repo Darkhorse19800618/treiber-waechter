@@ -3,3 +3,7 @@
 Die Nutzung erfolgt auf eigenes Risiko und ohne Gewähr. Auch ein offizieller Treiber kann im Einzelfall Probleme machen.
 
 Sichere deshalb vorher deine wichtigen Daten. Das Programm sichert nur Treiber, nicht deine eigenen Dateien.
+
+Lizenzbedingungen der Treiber: Das Programm lädt Treiber direkt bei Microsoft oder beim Hersteller des Geräts. Für jeden Treiber gelten die Lizenzbedingungen seines Herstellers, auch bei automatischer Installation ohne Rückfrage. Mit deiner Zustimmung hier akzeptierst du sie und erlaubst dem Programm, eine von Windows Update verlangte Zustimmung in deinem Namen zu erteilen. Willst du vorher einzeln entscheiden, stelle den Modus in den Einstellungen um.
+
+Bausteine von Microsoft: Das Programm enthält Teile von Microsoft .NET und dem Windows SDK. Dafür gelten die Bedingungen von Microsoft. Der Text für .NET steht unten, der für das Windows SDK unter https://learn.microsoft.com/legal/windows-sdk/license. Alle Lizenztexte liegen nach der Einrichtung im Programmordner unter „lizenzen“.

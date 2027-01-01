@@ -9,6 +9,13 @@ Gewähr. Auch ein offizieller Treiber kann im Einzelfall Probleme machen. Sicher
 deshalb vorher deine wichtigen Daten: Das Programm sichert nur Treiber, nicht
 deine eigenen Dateien.
 
+Lizenzbedingungen
+-----------------
+Für jeden Treiber gelten die Lizenzbedingungen seines Herstellers, auch bei
+automatischer Installation. Wer den Treiber-Wächter einrichtet, akzeptiert sie und
+erlaubt dem Programm, eine von Windows Update verlangte Zustimmung zu erteilen.
+Einzelheiten und die Lizenzen der enthaltenen Bausteine: Programm\lizenzen\LIZENZEN.txt
+
 Was das Programm tut
 --------------------
 Treiber-Wächter hält die Gerätetreiber deines PCs im Hintergrund aktuell, auch für

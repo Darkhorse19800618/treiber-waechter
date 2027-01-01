@@ -13,6 +13,12 @@ Windows-Programm, das Gerätetreiber im Hintergrund aktuell hält. Grundlage ist
 für Windows 11 und Windows 10 22H2. Das Setup ist noch nicht digital signiert, deshalb warnt Windows beim Start:
 „Weitere Informationen“, dann „Trotzdem ausführen“.
 
+## Lizenzen
+
+Das Programm enthält keine Treiber, es lädt sie direkt bei Microsoft oder beim Hersteller. Für jeden Treiber gelten dessen
+Lizenzbedingungen; das Setup holt dafür die Zustimmung ein. Die Lizenzen der enthaltenen Bausteine (.NET, Windows SDK, NSIS) stehen in
+[`lizenzen/`](lizenzen/LIZENZEN.txt). `build.sh` legt sie samt den Texten der mitgelieferten .NET-Laufzeit in den Programmordner.
+
 ## Treiberquellen
 
 | Quelle | Wer sucht | Umfang |

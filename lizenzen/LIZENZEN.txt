@@ -1,0 +1,29 @@
+﻿Treiber-Wächter: Lizenzen und Bedingungen
+=========================================
+
+Treiber der Hersteller
+----------------------
+Der Treiber-Wächter enthält keine Treiber. Er lädt sie direkt bei Microsoft oder beim
+Hersteller des Geräts. Für jeden Treiber gelten die Lizenzbedingungen seines Herstellers,
+auch wenn er automatisch installiert wird und die Bedingungen dabei nicht einzeln
+erscheinen. Verlangt Windows Update eine Zustimmung, erteilt der Treiber-Wächter sie im
+Namen der Person, die ihn eingerichtet hat.
+
+Wo die Bedingungen stehen:
+- NVIDIA: https://www.nvidia.com/en-us/drivers/geforce-license
+- Andere Hersteller: auf der Download- oder Supportseite des Herstellers, oft auch im
+  Treiberpaket selbst
+
+Bausteine in diesem Programm
+----------------------------
+1. Microsoft .NET, Copyright (c) .NET Foundation and Contributors, MIT-Lizenz:
+   NET-MIT.txt. Darin enthaltene Bausteine anderer: NET-Drittanbieter.txt.
+2. Diese Dateien von Microsoft stehen unter der .NET Library License
+   (Microsoft-NET-Library.txt): coreclr.dll, Microsoft.DiaSymReader.Native.amd64.dll
+3. Microsoft.Windows.SDK.NET.dll und WinRT.Runtime.dll kommen aus dem Windows SDK.
+   Bedingungen: https://learn.microsoft.com/legal/windows-sdk/license
+4. Setup und Deinstallieren.exe sind mit NSIS erstellt, Copyright (C) 1999-2026
+   Contributors: NSIS.txt
+
+Microsoft, NVIDIA und andere genannte Namen sind Marken ihrer Inhaber. Der
+Treiber-Wächter ist ein privates Projekt und gehört zu keinem dieser Unternehmen.

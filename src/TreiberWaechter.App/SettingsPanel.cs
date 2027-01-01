@@ -16,6 +16,7 @@ internal sealed class SettingsPanel : UserControl
     private readonly CheckBox _autoUpdate = new() { Text = "Treiber-Wächter selbst aktuell halten (empfohlen)", AutoSize = true };
     private readonly Button _updateNow = new() { Text = "Jetzt nach neuer Version suchen", AutoSize = true };
     private readonly Label _updateInfo = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
+    private readonly Button _licenses = new() { Text = "Lizenzen und Bedingungen", AutoSize = true };
     private readonly DataGridView _classes = new()
     {
         Height = 170, Width = 520, AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
@@ -53,6 +54,7 @@ internal sealed class SettingsPanel : UserControl
         layout.Controls.Add(_preferPc);
         layout.Controls.Add(_autoUpdate);
         layout.Controls.Add(Row($"Version {Texts.Version}", _updateNow, _updateInfo));
+        layout.Controls.Add(_licenses);
         layout.Controls.Add(new Label { Text = "Modus je Geräteart:", AutoSize = true, Padding = new Padding(0, 12, 0, 2), Font = new Font(Font, FontStyle.Bold) });
         layout.Controls.Add(_classes);
         layout.Controls.Add(new Label { Text = "Ausschlüsse:", AutoSize = true, Padding = new Padding(0, 12, 0, 2), Font = new Font(Font, FontStyle.Bold) });
@@ -76,6 +78,15 @@ internal sealed class SettingsPanel : UserControl
             var r = await ServiceClient.SendAsync(Commands.UpdateProgram);
             if (r.Ok) _updateInfo.Text = "Suche läuft. Gibt es eine neue Version, startet der Treiber-Wächter gleich neu.";
             else Warn(r.Message);
+        };
+        _licenses.Click += (_, _) =>
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    Path.Combine(AppContext.BaseDirectory, "lizenzen", "LIZENZEN.txt")) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception ex) { Warn($"Die Lizenztexte ließen sich nicht öffnen: {ex.Message}"); }
         };
         _save.Click += async (_, _) => await SaveAsync();
     }
