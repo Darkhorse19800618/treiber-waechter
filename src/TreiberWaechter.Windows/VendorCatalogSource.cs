@@ -11,6 +11,9 @@ public static class CatalogConfig
     /// <summary>Vom Prüfdienst (GitHub-Ablauf "Prüfdienst") täglich erstellt. Leer = Quelle aus.</summary>
     public const string Url = "https://raw.githubusercontent.com/Darkhorse19800618/treiber-waechter/liste/treiberliste.json";
 
+    /// <summary>Vorabversionen stehen in einer eigenen Liste: Ältere Programmversionen würden sie sonst statt des fertigen Treibers auswählen.</summary>
+    public const string BetaUrl = "https://raw.githubusercontent.com/Darkhorse19800618/treiber-waechter/liste/beta-liste.json";
+
     /// <summary>Öffentlicher Schlüssel (ECDSA P-256) des Prüfdienstes. Der private Schlüssel liegt nur dort.</summary>
     public const string PublicKeyPem = TrustedKeys.PublicKeyPem;
 }
@@ -32,6 +35,13 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
     private readonly Action<string>? _log;
     private readonly HttpClient _http;
     private DriverCatalog? _catalog;
+    // Gesetzt = diese Quelle liefert Beta-Treiber und nur für Geräte, bei denen sie erlaubt sind.
+    private Func<Settings>? _betaSettings;
+
+    /// <summary>Quelle für Beta-Treiber (F18). Ohne ein Gerät mit Erlaubnis wird nicht einmal die Liste geladen.</summary>
+    public static VendorCatalogSource Beta(string workRoot, Func<Settings> settings, Action<string>? log = null,
+        string url = CatalogConfig.BetaUrl, string publicKeyPem = CatalogConfig.PublicKeyPem) =>
+        new(url, publicKeyPem, workRoot, log) { _betaSettings = settings };
 
     public VendorCatalogSource(string catalogUrl, string publicKeyPem, string workRoot, Action<string>? log = null)
     {
@@ -47,8 +57,8 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
         _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TreiberWaechter", "0.3.3"));
     }
 
-    public string Id => SourceId;
-    public string DisplayName => "Hersteller (geprüfte Liste)";
+    public string Id => _betaSettings is null ? SourceId : SourceId + "-beta";
+    public string DisplayName => _betaSettings is null ? "Hersteller (geprüfte Liste)" : "Hersteller (Beta-Treiber)";
     public int Rank => 1;
     public bool IsConfigured => _catalogUrl.Length > 0 && _publicKeyPem.Length > 0;
 
@@ -62,10 +72,22 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
             _log?.Invoke("Herstellerliste: ausgeschaltet, weil in dieser Version noch kein Schlüssel eingebaut ist.");
             return [];
         }
-        _catalog = await LoadCatalogAsync(ct);
-        _log?.Invoke($"Herstellerliste geladen und Signatur geprüft (erstellt {_catalog.CreatedUtc:dd.MM.yyyy HH:mm} UTC, gültig bis {_catalog.ExpiresUtc:dd.MM.yyyy}).");
-        var offers = CatalogRules.ToOffers(SourceId, _catalog, devices, Environment.OSVersion.Version.Build, _log);
-        _log?.Invoke($"Herstellerliste: {_catalog.Entries.Count} Einträge, {offers.Count} passend zu Geräten dieses PCs.");
+        if (_betaSettings?.Invoke() is { } settings)
+        {
+            devices = devices.Where(d => settings.IsBetaAllowed(d.InstanceId)).ToList();
+            if (devices.Count == 0) return [];
+        }
+        try { _catalog = await LoadCatalogAsync(ct); }
+        catch (HttpRequestException ex) when (_betaSettings is not null && ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            _log?.Invoke($"{DisplayName}: noch keine Liste veröffentlicht.");
+            return [];
+        }
+        // Die Listen nie vermischen, auch wenn jemand sie vertauscht: Beta-Treiber nur aus der Beta-Liste und umgekehrt.
+        _catalog = _catalog with { Entries = _catalog.Entries.Where(e => e.IsBeta == _betaSettings is not null).ToList() };
+        _log?.Invoke($"{DisplayName}: geladen und Signatur geprüft (erstellt {_catalog.CreatedUtc:dd.MM.yyyy HH:mm} UTC, gültig bis {_catalog.ExpiresUtc:dd.MM.yyyy}).");
+        var offers = CatalogRules.ToOffers(Id, _catalog, devices, Environment.OSVersion.Version.Build, _log);
+        _log?.Invoke($"{DisplayName}: {_catalog.Entries.Count} Einträge, {offers.Count} passend zu Geräten dieses PCs.");
         foreach (var offer in offers)
         {
             var device = devices.First(d => d.Matches(offer.HardwareId));

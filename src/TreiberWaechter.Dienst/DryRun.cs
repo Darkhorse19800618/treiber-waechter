@@ -70,9 +70,11 @@ internal static class DryRun
 
             Console.WriteLine();
             Console.WriteLine("Suche bei Windows Update, das kann einige Minuten dauern …");
+            var settings = new JsonFileStore<Settings>(File.Exists(AppPaths.Settings) ? AppPaths.Settings : Path.Combine(temp, "s.json"), () => new Settings());
             var engine = new UpdateEngine(
                 inventory,
                 [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, Path.Combine(temp, "Hersteller"), Console.WriteLine),
+                 VendorCatalogSource.Beta(Path.Combine(temp, "Beta"), () => settings.Load().Normalized(), Console.WriteLine),
                  new LenovoModelSource(Path.Combine(temp, "Lenovo"), Console.WriteLine),
                  new DellModelSource(Path.Combine(temp, "Dell"), Console.WriteLine),
                  new HpModelSource(Path.Combine(temp, "HP"), Console.WriteLine),
@@ -80,7 +82,7 @@ internal static class DryRun
                  new WindowsUpdateDriverSource(Console.WriteLine)],
                 new DriverBackup(Path.Combine(temp, "Sicherungen")),
                 new WindowsSystemConditions(),
-                new JsonFileStore<Settings>(File.Exists(AppPaths.Settings) ? AppPaths.Settings : Path.Combine(temp, "s.json"), () => new Settings()),
+                settings,
                 new JsonFileStore<EngineState>(Path.Combine(temp, "z.json"), () => new EngineState()),
                 new HistoryStore(Path.Combine(temp, "v.jsonl")),
                 log: Console.WriteLine)

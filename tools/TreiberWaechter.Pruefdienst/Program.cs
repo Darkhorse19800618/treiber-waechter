@@ -136,6 +136,7 @@ var nvidia = new NvidiaClient(http);
 var nvidiaChips = queries.Select(q => System.Text.RegularExpressions.Regex.Match(q.Query, @"VEN_10DE&DEV_([0-9A-F]{4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
     .Where(m => m.Success).Select(m => m.Groups[1].Value.ToUpperInvariant()).Distinct().ToList();
 var nvidiaPackages = new Dictionary<string, NvidiaDriver>(StringComparer.OrdinalIgnoreCase);
+var nvidiaBetas = new List<NvidiaDriver>();
 foreach (var chip in nvidiaChips)
 {
     foreach (var laptop in new[] { false, true })
@@ -143,8 +144,9 @@ foreach (var chip in nvidiaChips)
         try
         {
             await Task.Delay(300);
-            if (await nvidia.LookupAsync(chip, laptop, CancellationToken.None) is { IsWhql: true, IsBeta: false } d && CatalogRules.IsAllowedUrl(d.DownloadUrl))
-                nvidiaPackages.TryAdd(d.DownloadUrl, d);
+            if (await nvidia.LookupAsync(chip, laptop, CancellationToken.None) is not { } d || !CatalogRules.IsAllowedUrl(d.DownloadUrl)) continue;
+            if (d.IsBeta) nvidiaBetas.Add(d);
+            else if (d.IsWhql) nvidiaPackages.TryAdd(d.DownloadUrl, d);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -196,6 +198,39 @@ catch (Exception ex)
     Console.Error.WriteLine($"Intel: {ex}");
 }
 
+// Vorabversionen (F18) kommen in eine eigene Liste, die nur PCs mit erlaubten Beta-Treibern lesen. Es gelten dieselben Prüfungen.
+var betaEntries = new List<CatalogEntry>();
+var previousBetaFile = args.Length > 2 ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[2]))!, "vorherige-beta-liste.json") : "";
+var previousBeta = File.Exists(previousBetaFile) && new FileInfo(previousBetaFile).Length > 0
+    ? JsonSerializer.Deserialize<DriverCatalog>(File.ReadAllBytes(previousBetaFile), Json.Options)
+    : null;
+try { nvidiaBetas.AddRange(await nvidia.BetasAsync(CancellationToken.None)); }
+catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException) { report.Add($"| NVIDIA Beta | Fehler: {ex.Message} |"); }
+var betaFile = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0]))!, "beta.json");
+var betas = nvidiaBetas.Select(d => new BetaPackage("NVIDIA", $"NVIDIA {d.Name} {d.Version}", d.Version, d.DownloadUrl, d.ReleaseUtc)).ToList();
+if (File.Exists(betaFile)) betas.AddRange(JsonSerializer.Deserialize<List<BetaPackage>>(File.ReadAllText(betaFile), Json.Options) ?? []);
+foreach (var beta in BetaPackage.Worthwhile(betas, nvidiaPackages.Values.Select(d => d.Version)))
+{
+    try
+    {
+        if (!CatalogRules.IsAllowedUrl(beta.Url)) throw new InvalidOperationException("Downloadadresse ist kein freigegebener Herstellerserver.");
+        var prefix = "beta-" + Path.GetFileNameWithoutExtension(new Uri(beta.Url).AbsolutePath).ToLowerInvariant() + "-";
+        var found = previousBeta?.Entries.Where(e => e.Id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
+        if (found.Count == 0)
+        {
+            found = await CheckVendorArchiveAsync(beta.Url, beta.Vendor, $"{beta.Title} (Beta)", beta.ReleasedUtc, "7z-exe", ["Display.Driver", "HDAudio"], prefix);
+            downloaded++;
+        }
+        betaEntries.AddRange(found.Select(e => e with { IsBeta = true }));
+        report.Add($"| Beta: {beta.Title} | {found.Count} geprüfte Treiber |");
+    }
+    catch (Exception ex)
+    {
+        report.Add($"| Beta: {beta.Title} | Fehler: {ex.Message} |");
+        Console.Error.WriteLine($"Beta {beta.Url}: {ex}");
+    }
+}
+
 // Auch übernommene Einträge aus älteren Listen ohne diese Regel bereinigen.
 entries = entries.Select(e => e with { HardwareIds = OnlyMatchingSubsystems(e.HardwareIds).Where(h => !h.StartsWith("UEFI\\", StringComparison.OrdinalIgnoreCase)).ToList() }).Where(e => e.HardwareIds.Count > 0).ToList();
 entries = entries.GroupBy(e => (e.Sha256, e.InfPath.ToLowerInvariant())).Select(g => g.OrderByDescending(e => e.PublishedUtc).First()).Where(e => e.DriverDate > now.AddYears(-maxAge.GetValueOrDefault(e.Id, 2))).OrderBy(e => e.Vendor).ThenBy(e => e.Title).ToList();
@@ -208,14 +243,18 @@ var catalog = new DriverCatalog
     BlockedSha256 = previous?.BlockedSha256 ?? [],
 };
 var bytes = JsonSerializer.SerializeToUtf8Bytes(catalog, Json.Options);
+var betaBytes = JsonSerializer.SerializeToUtf8Bytes(catalog with { Entries = betaEntries }, Json.Options);
 using (var key = ECDsa.Create())
 {
     key.ImportFromPem(keyPem);
-    var signature = CatalogSignature.Sign(bytes, key);
-    // Selbstkontrolle mit dem öffentlichen Schlüssel, bevor veröffentlicht wird.
-    CatalogSignature.Verify(bytes, signature, key.ExportSubjectPublicKeyInfoPem(), now);
-    await File.WriteAllBytesAsync(Path.Combine(output, "treiberliste.json"), bytes);
-    await File.WriteAllTextAsync(Path.Combine(output, "treiberliste.json.sig"), Convert.ToBase64String(signature));
+    foreach (var (file, content) in new[] { ("treiberliste.json", bytes), ("beta-liste.json", betaBytes) })
+    {
+        var signature = CatalogSignature.Sign(content, key);
+        // Selbstkontrolle mit dem öffentlichen Schlüssel, bevor veröffentlicht wird.
+        CatalogSignature.Verify(content, signature, key.ExportSubjectPublicKeyInfoPem(), now);
+        await File.WriteAllBytesAsync(Path.Combine(output, file), content);
+        await File.WriteAllTextAsync(Path.Combine(output, file + ".sig"), Convert.ToBase64String(signature));
+    }
 }
 // Pakete, die nach allen Filtern nichts zur Liste beitragen (zu alt, doppelt, nur fremde Baugruppen), ebenfalls merken,
 // sonst würden sie jeden Tag neu geladen.
@@ -226,7 +265,7 @@ await File.WriteAllTextAsync(Path.Combine(output, "geprueft.json"), JsonSerializ
 
 string publicPem;
 using (var k = ECDsa.Create()) { k.ImportFromPem(keyPem); publicPem = k.ExportSubjectPublicKeyInfoPem(); }
-report.Insert(0, $"## Treiberliste vom {now:yyyy-MM-dd HH:mm} UTC: {entries.Count} Treiber, {bytes.Length / 1024} KB\n\n" +
+report.Insert(0, $"## Treiberliste vom {now:yyyy-MM-dd HH:mm} UTC: {entries.Count} Treiber und {betaEntries.Count} Beta-Treiber, {bytes.Length / 1024} KB\n\n" +
                  $"{queries.Count} Suchen, {downloaded} Pakete neu geladen, {stillEmpty.Count} Pakete ohne brauchbaren Treiber übersprungen, {postponed} aus Zeitgründen auf den nächsten Lauf verschoben.\n");
 // Der öffentliche Schlüssel ist nicht geheim. So lässt sich prüfen, ob er zum eingebauten passt.
 report.Add($"\nÖffentlicher Schlüssel des Secrets:\n```\n{publicPem}\n```");

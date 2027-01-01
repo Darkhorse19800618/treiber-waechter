@@ -27,6 +27,31 @@ internal sealed class NvidiaClient(HttpClient http)
         return Parse(json);
     }
 
+    /// <summary>
+    /// Die Beta-Treiber aus der Treibersuche von nvidia.com (GeForce-Grafikkarten für Desktop-PCs, Windows 10 und 11). Meistens gibt es keine.
+    /// </summary>
+    public async Task<List<NvidiaDriver>> BetasAsync(CancellationToken ct) =>
+        ParseSearch(await http.GetStringAsync("https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php" +
+            "?func=DriverManualLookup&psid=120&pfid=929&osID=57&languageCode=1033&beta=1&isWHQL=0&dltype=-1&dch=1&upCRD=null&qnf=0&sort1=0&numberOfResults=5", ct))
+            .Where(d => d.IsBeta).ToList();
+
+    internal static List<NvidiaDriver> ParseSearch(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var result = new List<NvidiaDriver>();
+        if (!doc.RootElement.TryGetProperty("IDS", out var ids) || ids.ValueKind != JsonValueKind.Array) return result;
+        foreach (var item in ids.EnumerateArray())
+        {
+            if (!item.TryGetProperty("downloadInfo", out var i) || i.ValueKind != JsonValueKind.Object) continue;
+            string S(string name) => i.TryGetProperty(name, out var v) ? Uri.UnescapeDataString(v.ToString()) : "";
+            if (S("DownloadURL").Length == 0) continue;
+            DateTime? release = DateTime.TryParse(S("ReleaseDateTime"), CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+            result.Add(new NvidiaDriver(S("Name"), S("Version"), S("DownloadURL"), release, S("IsWHQL") == "1", S("IsBeta") == "1"));
+        }
+        return result;
+    }
+
     internal static NvidiaDriver? Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);

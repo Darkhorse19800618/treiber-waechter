@@ -37,12 +37,13 @@ builder.Services.AddSingleton(sp =>
 {
     var logger = sp.GetRequiredService<ILogger<UpdateEngine>>();
     void Log(string m) => logger.LogInformation("{Message}", m);
+    var settings = new JsonFileStore<Settings>(AppPaths.Settings, () => new Settings());
     return new UpdateEngine(
         new WmiDeviceInventory(),
-        [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, AppPaths.Vendor, Log), new LenovoModelSource(Path.Combine(AppPaths.Vendor, "Lenovo"), Log), new DellModelSource(Path.Combine(AppPaths.Vendor, "Dell"), Log), new HpModelSource(Path.Combine(AppPaths.Vendor, "HP"), Log), new AsusModelSource(Path.Combine(AppPaths.Vendor, "ASUS"), Log), new WindowsUpdateDriverSource(Log)],
+        [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, AppPaths.Vendor, Log), VendorCatalogSource.Beta(Path.Combine(AppPaths.Vendor, "Beta"), () => settings.Load().Normalized(), Log), new LenovoModelSource(Path.Combine(AppPaths.Vendor, "Lenovo"), Log), new DellModelSource(Path.Combine(AppPaths.Vendor, "Dell"), Log), new HpModelSource(Path.Combine(AppPaths.Vendor, "HP"), Log), new AsusModelSource(Path.Combine(AppPaths.Vendor, "ASUS"), Log), new WindowsUpdateDriverSource(Log)],
         new DriverBackup(AppPaths.Backups, Log) { RestorePointHelper = Environment.ProcessPath },
         sp.GetRequiredService<WindowsSystemConditions>(),
-        new JsonFileStore<Settings>(AppPaths.Settings, () => new Settings()),
+        settings,
         new JsonFileStore<EngineState>(AppPaths.State, () => new EngineState()),
         new HistoryStore(AppPaths.History),
         log: Log)

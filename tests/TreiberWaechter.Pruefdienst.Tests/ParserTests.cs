@@ -161,6 +161,45 @@ public class NvidiaClientTests
         Assert.Equal(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), d.ReleaseUtc);
         Assert.Null(NvidiaClient.Parse("""{ "DriverAttributes": null }"""));
     }
+
+    [Fact]
+    public void Parses_driver_search_and_marks_betas()
+    {
+        const string json = """
+            { "Success": "2", "IDS": [
+              { "downloadInfo": { "Success": "1", "Version": "625.10", "IsBeta": "1", "IsWHQL": "0", "Name": "GeForce%20Game%20Ready%20Driver", "ReleaseDateTime": "Tue Dec 15, 2026",
+                "DownloadURL": "https://us.download.nvidia.com/Windows/625.10/625.10-desktop.exe" } },
+              { "downloadInfo": { "Success": "1", "Version": "621.47", "IsBeta": "0", "IsWHQL": "1", "Name": "x", "ReleaseDateTime": "Tue Dec 01, 2026", "DownloadURL": "https://us.download.nvidia.com/b.exe" } } ] }
+            """;
+        var found = NvidiaClient.ParseSearch(json);
+        Assert.Equal([true, false], found.Select(d => d.IsBeta));
+        Assert.Equal("GeForce Game Ready Driver", found[0].Name);
+        Assert.Equal(new DateTime(2026, 12, 15, 0, 0, 0, DateTimeKind.Utc), found[0].ReleaseUtc);
+        // So antwortet NVIDIA, wenn es gerade keine Beta gibt (abgerufen am 01.01.2027).
+        Assert.Empty(NvidiaClient.ParseSearch("""{ "Success": "0", "IDS": [ {} ] }"""));
+        Assert.Empty(NvidiaClient.ParseSearch("""{ "Success": "0" }"""));
+    }
+
+    [Fact]
+    public void Only_betas_newer_than_the_released_driver_count()
+    {
+        BetaPackage Beta(string version) => new("NVIDIA", version, version, $"https://us.download.nvidia.com/{version}.exe");
+        BetaPackage[] betas = [Beta("621.35"), Beta("621.60"), Beta("621.60"), Beta("unlesbar")];
+        Assert.Equal(["621.60"], BetaPackage.Worthwhile(betas, ["617.42", "621.47"]).Select(b => b.Version));
+        Assert.Equal(["621.35", "621.60"], BetaPackage.Worthwhile(betas, []).Select(b => b.Version));
+    }
+
+    [Fact]
+    public void Maintained_beta_list_is_valid()
+    {
+        var list = System.Text.Json.JsonSerializer.Deserialize<List<BetaPackage>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "beta.json")), TreiberWaechter.Core.Json.Options)!;
+        Assert.All(list, b =>
+        {
+            Assert.True(TreiberWaechter.Core.CatalogRules.IsAllowedUrl(b.Url));
+            Assert.NotNull(TreiberWaechter.Core.DriverVersion.Parse(b.Version));
+            Assert.NotNull(b.ReleasedUtc);
+        });
+    }
 }
 
 public class SearchByNameTests

@@ -109,7 +109,7 @@ public sealed class PipeServer(
             case Commands.SaveSettings:
                 var settings = Read<Settings>(request);
                 if (settings is null) return PipeResponse.Failure("Ungültige Einstellungen.");
-                engine.SaveSettings(settings);
+                engine.SaveSettingsFromUi(settings);
                 return PipeResponse.Success(message: "Einstellungen gespeichert.");
 
             case Commands.CheckNow:
@@ -155,6 +155,13 @@ public sealed class PipeServer(
                 if (rm is null) return PipeResponse.Failure("Ungültige Anfrage.");
                 engine.RemoveExclusion(rm.InstanceId, rm.OfferKey);
                 return PipeResponse.Success(message: "Ausschluss aufgehoben.");
+
+            case Commands.AllowBeta:
+                var beta = Read<BetaRequest>(request);
+                if (string.IsNullOrWhiteSpace(beta?.InstanceId)) return PipeResponse.Failure("Ungültige Anfrage.");
+                engine.AllowBeta(beta.InstanceId, beta.Allowed);
+                if (beta.Allowed) trigger.Fire();
+                return PipeResponse.Success(message: beta.Allowed ? "Beta-Treiber erlaubt. Die Suche läuft." : "Beta-Treiber nicht mehr erlaubt.");
 
             case Commands.UserBusy:
                 conditions.ReportUserBusy(request.Data?.ValueKind == JsonValueKind.True);
