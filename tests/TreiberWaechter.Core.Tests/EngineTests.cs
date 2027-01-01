@@ -544,6 +544,26 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Clicking_install_works_although_windows_reports_fullscreen()
+    {
+        _state.Save(new EngineState());
+        _engine.Approve("wu:U1");
+        _conditions.Snapshot = new SystemSnapshot { UserBusy = true };
+        await _engine.RunCycleAsync(true, CancellationToken.None);
+        Assert.Single(_source.Installed);
+        Assert.False(_engine.InstallsDeferred);
+    }
+
+    [Fact]
+    public async Task Game_started_during_a_manual_run_still_postpones_install()
+    {
+        _source.OnSearch = () => _conditions.Snapshot = new SystemSnapshot { UserBusy = true };
+        await _engine.RunCycleAsync(true, CancellationToken.None);
+        Assert.Empty(_source.Installed);
+        Assert.True(_engine.InstallsDeferred);
+    }
+
+    [Fact]
     public async Task Offline_does_not_count_as_checked()
     {
         _conditions.Snapshot = new SystemSnapshot { IsOnline = false };
