@@ -1,51 +1,31 @@
-# Probelauf für neue Herstellerquellen auf einem Windows-Rechner von GitHub: liest die echten Listen, lädt und prüft
-# Pakete, installiert und veröffentlicht nichts. Signiert wird mit einem Wegwerfschlüssel, nicht mit dem echten.
+# Vorübergehend, nur auf diesem Zweig: Gibt es bei HP eine Referenzdatei für den HP Laptop 17-cn3xxx?
 name: Erkundung Herstellerquellen
 on:
   push:
     branches-ignore: [main]
     paths: ['.github/workflows/erkundung.yml']
-  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  asus:
+  hp:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
       - shell: pwsh
-        run: dotnet run --project tools/TreiberWaechter.Erkundung -c Release -- "$env:RUNNER_TEMP\erkundung"
-  liste:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        teil: [0, 1, 2, 3, 4, 5]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-      - name: Neue Suchen probeweise ausführen
-        shell: pwsh
-        env:
-          TW_ZEITBUDGET_MINUTEN: 15
         run: |
-          $k = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve]::CreateFromFriendlyName('nistP256'))
-          $env:TW_SIGNING_KEY = $k.ExportPkcs8PrivateKeyPem()
-          $alle = @(Get-Content pruefdienst/suchbegriffe.json -Raw | ConvertFrom-Json | Where-Object byName)
-          $teil = @(for ($i = ${{ matrix.teil }}; $i -lt $alle.Count; $i += 6) { $alle[$i] })
-          New-Item -ItemType Directory probe | Out-Null
-          ConvertTo-Json $teil | Set-Content probe/suchbegriffe.json
-          dotnet run --project tools/TreiberWaechter.Pruefdienst -c Release -- probe/suchbegriffe.json ausgabe
-          # Nur neu geprüfte Einträge, kurz genug für das Protokoll.
-          $e = (Get-Content ausgabe/treiberliste.json -Raw | ConvertFrom-Json).entries
-          $e | Where-Object id -notlike 'intel-*' | Group-Object vendor | Sort-Object Count -Descending | ForEach-Object { Write-Host "HERSTELLER $($_.Count) $($_.Name)" }
-          Write-Host "FIRMWARE $(@($e.hardwareIds | Where-Object { $_ -like 'UEFI*' }).Count)"
-          $e | Where-Object { $_.size -gt 500MB } | ForEach-Object { Write-Host "GROSS $($_.title) $($_.size)" }
-          if ('${{ matrix.teil }}' -eq '0') { $e | Where-Object id -like 'intel-*' | ForEach-Object { Write-Host "INTEL $($_.infPath) $($_.driverVersion) $($_.driverDate) ab $($_.minOsBuild) $($_.hardwareIds.Count) $($_.hardwareIds[0])" } }
+          $b = 'https://hpia.hpcloud.hp.com/ref'
+          Invoke-WebRequest "$b/platformList.cab" -OutFile p.cab
+          expand.exe p.cab -F:* p.xml | Out-Null
+          [xml]$x = Get-Content p.xml -Raw
+          $pl = @($x.ImagePal.Platform)
+          Write-Host "PLATTFORMEN $($pl.Count)"
+          $treffer = @($pl | Where-Object { $_.OuterXml -match '17-cn|17\.3 inch Laptop PC 17' })
+          foreach ($p in $treffer) {
+            $id = "$($p.SystemID)"
+            Write-Host "MODELL $id $(@($p.ProductName | ForEach-Object { if ($_ -is [string]) { $_ } else { $_.InnerText } }) -join ' | ')"
+            foreach ($v in '25h2','24h2','23h2','22h2','21h2') {
+              $r = Invoke-WebRequest "$b/$id/${id}_64_11.0.$v.cab" -Method Head -SkipHttpErrorCheck
+              Write-Host "  11.0.$v $($r.StatusCode)"
+            }
+          }
+          if (-not $treffer) { $pl | Where-Object { $_.OuterXml -match 'HP Laptop|HP Notebook|Pavilion' } | Select-Object -First 5 | ForEach-Object { Write-Host "BEISPIEL $($_.OuterXml.Substring(0,[Math]::Min(300,$_.OuterXml.Length)))" } }
