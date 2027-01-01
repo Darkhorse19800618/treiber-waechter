@@ -45,9 +45,12 @@ Remove-Item "$ordner\unsigniert\twunsig.cat"
 Paket veraendert twver 'ROOT\TWTEST' '06/06/2026' '5.0.0.0' $ohne
 Add-Content "$ordner\veraendert\twver.inf" '; nachtraeglich geaendert'
 # Netzwerkdrucker und ein virtueller Drucker, der nicht erscheinen darf
-Add-PrinterDriver -Name 'Generic / Text Only' -ErrorAction Continue
-Add-PrinterPort -Name 'IP_192.0.2.10' -PrinterHostAddress '192.0.2.10' -ErrorAction Continue
-Add-Printer -Name 'Testdrucker im Netz' -DriverName 'Generic / Text Only' -PortName 'IP_192.0.2.10' -ErrorAction Continue
+Add-PrinterPort -Name 'IP_192.0.2.10' -PrinterHostAddress '192.0.2.10'
+# Nicht jedes Windows bringt denselben einfachen Druckertreiber mit.
+foreach ($d in 'Generic / Text Only', 'Microsoft IPP Class Driver', 'Universal Print Class Driver') {
+    try { Add-PrinterDriver -Name $d; Add-Printer -Name 'Testdrucker im Netz' -DriverName $d -PortName 'IP_192.0.2.10'; break }
+    catch { Write-Host "Druckertreiber $d geht hier nicht: $($_.Exception.Message)" }
+}
 Get-Printer -ErrorAction Continue | Format-Table Name, DriverName, PortName | Out-String | Write-Host
 Paket fremd twfremd 'ROOT\TWINBOX' '06/16/2026' '99.0.0.0' $ohne
 
