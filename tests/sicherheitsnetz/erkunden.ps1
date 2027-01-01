@@ -11,12 +11,10 @@ function Lauf($name, $r, $com) {
   & "C:\sn\$r\TreiberWaechter.Sicherheitsnetz.exe" --wiederherstellungspunkt "$name" 2>&1; "  Code $LASTEXITCODE nach $($t.Elapsed.TotalSeconds) s"
   Start-Sleep 5; Punkte
 }
-Lauf 'x64 mit COM' win-x64 $true
-Lauf 'x64 ohne COM' win-x64 $false
-Lauf 'arm mit COM' win-arm64 $true
-Lauf 'arm ohne COM' win-arm64 $false
-vssadmin delete shadows /all /quiet; Write-Host 'geloescht'; Punkte
-Lauf 'x64 mit COM 2' win-x64 $true
-Lauf 'arm ohne COM 2' win-arm64 $false
+foreach ($i in 1..3) {
+  $env:TW_HALTEN = '0'; Lauf "COM sofort weg $i" win-x64 $true
+  $env:TW_HALTEN = '20'; Lauf "COM bleibt $i" win-x64 $true
+  $env:TW_HALTEN = '0'; Lauf "ohne COM sofort weg $i" win-x64 $false
+}
 Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-10) } | Where-Object ProviderName -match 'VSS|System Restore' | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id) L$($_.Level) $(($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(300, ($_.Message -replace '\s+', ' ').Length)))" }
 exit 0

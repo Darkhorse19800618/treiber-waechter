@@ -53,6 +53,7 @@ public static class SrClient
             if (hr != 0) Console.Error.WriteLine($"COM-Sicherheit: 0x{hr:X8}");
         }
         var (ok, status) = Create(description);
+        if (Environment.GetEnvironmentVariable("TW_HALTEN") is { } h) Thread.Sleep(int.Parse(h) * 1000);
         return ok ? 0 : unchecked((int)(status == 0 ? 1 : status));
     }
 
