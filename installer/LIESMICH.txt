@@ -1,6 +1,14 @@
 Treiber-Wächter – Testversion (Versionsnummer steht im Fenstertitel)
 ====================================================================
 
+Bitte vorher lesen
+------------------
+Der Treiber-Wächter ist ein privates Hobbyprojekt und noch in Erprobung. Bisher
+lief er nur auf wenigen PCs. Die Nutzung erfolgt auf eigenes Risiko und ohne
+Gewähr. Auch ein offizieller Treiber kann im Einzelfall Probleme machen. Sichere
+deshalb vorher deine wichtigen Daten: Das Programm sichert nur Treiber, nicht
+deine eigenen Dateien.
+
 Was das Programm tut
 --------------------
 Treiber-Wächter hält die Gerätetreiber deines PCs im Hintergrund aktuell, auch für
