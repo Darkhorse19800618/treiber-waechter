@@ -6,18 +6,20 @@ using TreiberWaechter.Windows;
 
 // Spielt Sichern, Installieren und Zurückholen mit dem echten Ablauf auf einem echten Windows durch.
 // Aufruf: <Ordner mit v1, v2, v3 (kaputt) und fremd> <Arbeitsordner>. Nur für Wegwerf-Rechner gedacht.
+if (args[0] == SrClient.Argument) return SrClient.RunHelper(args[1]);
 if (args[0] == "punkt")
 {
     // Legt mit dem echten Code einen Wiederherstellungspunkt an. Aufruf: punkt <Ergebnisdatei>
     var watch = Stopwatch.StartNew();
+    var log = new List<string>();
     string result;
     try
     {
-        var (ok, message) = await new DriverBackup(Path.GetTempPath(), Console.WriteLine).EnsureRestorePointAsync("Treiber-Wächter: Test", CancellationToken.None);
+        var (ok, message) = await new DriverBackup(Path.GetTempPath(), log.Add) { RestorePointHelper = Environment.ProcessPath }.EnsureRestorePointAsync("Treiber-Wächter: Test", CancellationToken.None);
         result = $"{(ok ? "OK" : "FEHLER")} nach {watch.Elapsed.TotalSeconds:0} s: {message}";
     }
     catch (Exception ex) { result = "FEHLER " + ex; }
-    File.WriteAllText(args[1], result);
+    File.WriteAllText(args[1], string.Join(" | ", log.Append(result)));
     return 0;
 }
 

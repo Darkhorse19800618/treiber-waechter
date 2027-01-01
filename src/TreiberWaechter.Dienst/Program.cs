@@ -3,6 +3,12 @@ using TreiberWaechter.Core;
 using TreiberWaechter.Dienst;
 using TreiberWaechter.Windows;
 
+// Kurzer Hilfsprozess des Dienstes; muss vor jeder anderen COM-Nutzung laufen.
+if (args is [SrClient.Argument, ..])
+{
+    return SrClient.RunHelper(args.ElementAtOrDefault(1) ?? "Treiber-Wächter");
+}
+
 // Testlauf von Hand (als Administrator): zeigt Geräte und gefundene Updates, installiert nichts.
 if (args.Contains("--testlauf", StringComparer.OrdinalIgnoreCase))
 {
@@ -34,7 +40,7 @@ builder.Services.AddSingleton(sp =>
     return new UpdateEngine(
         new WmiDeviceInventory(),
         [new VendorCatalogSource(CatalogConfig.Url, CatalogConfig.PublicKeyPem, AppPaths.Vendor, Log), new LenovoModelSource(Path.Combine(AppPaths.Vendor, "Lenovo"), Log), new DellModelSource(Path.Combine(AppPaths.Vendor, "Dell"), Log), new HpModelSource(Path.Combine(AppPaths.Vendor, "HP"), Log), new AsusModelSource(Path.Combine(AppPaths.Vendor, "ASUS"), Log), new WindowsUpdateDriverSource(Log)],
-        new DriverBackup(AppPaths.Backups, Log),
+        new DriverBackup(AppPaths.Backups, Log) { RestorePointHelper = Environment.ProcessPath },
         sp.GetRequiredService<WindowsSystemConditions>(),
         new JsonFileStore<Settings>(AppPaths.Settings, () => new Settings()),
         new JsonFileStore<EngineState>(AppPaths.State, () => new EngineState()),

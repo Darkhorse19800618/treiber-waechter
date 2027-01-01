@@ -2,8 +2,12 @@ using System.Runtime.InteropServices;
 
 namespace TreiberWaechter.Windows;
 
-/// <summary>Systemwiederherstellung über srclient.dll (SRSetRestorePointW), mit echtem Fehlercode.</summary>
-internal static class SrClient
+/// <summary>
+/// Systemwiederherstellung über srclient.dll (SRSetRestorePointW), mit echtem Fehlercode.
+/// Windows ruft dabei in den aufrufenden Prozess zurück. Das muss dieser vor jeder anderen COM-Nutzung erlauben,
+/// deshalb läuft der Aufruf in einem eigenen kurzen Prozess (Argument --wiederherstellungspunkt) statt im Dienst.
+/// </summary>
+public static class SrClient
 {
     private const int BeginSystemChange = 100;
     private const int EndSystemChange = 101;
@@ -30,8 +34,43 @@ internal static class SrClient
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SRSetRestorePointW(ref RestorePointInfo info, out StateMgrStatus status);
 
+    public const string Argument = "--wiederherstellungspunkt";
+
+    /// <summary>Einstieg des Hilfsprozesses. Rückgabe ist der Windows-Fehlercode, 0 = angelegt.</summary>
+    public static int RunHelper(string description)
+    {
+        // Administratoren, SYSTEM, LocalService, NetworkService und der Prozess selbst, wie von Microsoft vorgegeben.
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW("O:BAG:BAD:(A;;0x3;;;LS)(A;;0x3;;;NS)(A;;0x3;;;PS)(A;;0x3;;;SY)(A;;0x3;;;BA)", 1, out var relative, out _))
+        {
+            // CoInitializeSecurity nimmt nur absolute Beschreibungen an.
+            int sd = 0, dacl = 0, sacl = 0, owner = 0, group = 0;
+            MakeAbsoluteSD(relative, 0, ref sd, 0, ref dacl, 0, ref sacl, 0, ref owner, 0, ref group);
+            nint Buffer(int size) => Marshal.AllocHGlobal(Math.Max(size, 1));
+            var absolute = Buffer(sd);
+            var hr = MakeAbsoluteSD(relative, absolute, ref sd, Buffer(dacl), ref dacl, Buffer(sacl), ref sacl, Buffer(owner), ref owner, Buffer(group), ref group)
+                ? CoInitializeSecurity(absolute, -1, 0, 0, 6, 2, 0, 0x3000, 0) // PKT_PRIVACY, IDENTIFY, DISABLE_AAA | NO_CUSTOM_MARSHAL
+                : Marshal.GetLastPInvokeError();
+            if (hr != 0) Console.Error.WriteLine($"COM-Sicherheit: 0x{hr:X8}");
+        }
+        var (ok, status) = Create(description);
+        return ok ? 0 : unchecked((int)(status == 0 ? 1 : status));
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int CoInitializeSecurity(nint securityDescriptor, int authServices, nint services, nint reserved1,
+        uint authnLevel, uint impLevel, nint authList, uint capabilities, nint reserved3);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text, uint revision, out nint descriptor, out uint size);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MakeAbsoluteSD(nint relative, nint absolute, ref int absoluteSize, nint dacl, ref int daclSize,
+        nint sacl, ref int saclSize, nint owner, ref int ownerSize, nint group, ref int groupSize);
+
     /// <summary>Legt einen Punkt an und schließt ihn ab. Status 0 = Erfolg, sonst Windows-Fehlercode.</summary>
-    public static (bool Ok, uint Status) Create(string description)
+    private static (bool Ok, uint Status) Create(string description)
     {
         try
         {
@@ -51,6 +90,7 @@ internal static class SrClient
     {
         0 => "",
         uint.MaxValue => "Die Systemwiederherstellung ist auf diesem Windows nicht vorhanden.",
+        0x80042306 or 0x8004230F => "Der Anbieter für Volumeschattenkopien hat einen Fehler gemeldet (oft ein Backup-Programm).",
         1058 => "Der Dienst für Volumeschattenkopien oder die Systemwiederherstellung ist deaktiviert (Fehler 1058).",
         1460 => "Windows hat das Anlegen wegen Zeitüberschreitung abgebrochen (Fehler 1460).",
         112 => "Auf dem Laufwerk ist nicht genug Speicher für den Computerschutz (Fehler 112).",

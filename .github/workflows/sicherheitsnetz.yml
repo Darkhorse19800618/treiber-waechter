@@ -1,25 +1,29 @@
+# Prüft das Sicherheitsnetz auf echtem Windows: Wiederherstellungspunkt anlegen, Treiber sichern, ersetzen und zurückholen.
+# Die Testtreiber enthalten keinen Code und werden mit einem Wegwerf-Zertifikat signiert.
 name: Sicherheitsnetz
+
 on:
   push:
     branches-ignore: [main, liste, programm]
-    paths: ['tests/sicherheitsnetz/**', '.github/workflows/sicherheitsnetz.yml']
+    paths: ['src/TreiberWaechter.Windows/**', 'src/TreiberWaechter.Core/UpdateEngine.cs', 'tests/sicherheitsnetz/**', '.github/workflows/sicherheitsnetz.yml']
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  erkunden:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  wiederherstellungspunkt:
+    # Nur dieser Rechner hat ein Windows 11; Windows Server kennt keine Wiederherstellungspunkte.
+    runs-on: windows-11-arm
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
       - shell: pwsh
-        run: ./tests/sicherheitsnetz/erkunden.ps1
+        run: ./tests/sicherheitsnetz/wiederherstellungspunkt.ps1
+
   zurueckholen:
     strategy:
       fail-fast: false
