@@ -1,5 +1,21 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using TreiberWaechter.Core;
+
+// Signierte Liste bekannter Treiberprobleme (Ablauf „Problemliste“).
+// Aufruf: TreiberWaechter.Veroeffentlichen --probleme <pruefdienst/probleme.json> <ausgabe>
+if (args is ["--probleme", var input, var target] && Environment.GetEnvironmentVariable("TW_SIGNING_KEY") is { Length: > 0 } problemKey)
+{
+    using var signer = ECDsa.Create();
+    signer.ImportFromPem(problemKey);
+    var problems = JsonSerializer.Deserialize<List<KnownProblem>>(File.ReadAllText(input), Json.Options) ?? [];
+    var text = KnownProblemSignature.Sign(new KnownProblemList { CreatedUtc = DateTime.UtcNow, Problems = problems }, signer);
+    // Genau so prüfen, wie es das Programm tut.
+    var list = KnownProblemSignature.Verify(text, TrustedKeys.PublicKeyPem);
+    File.WriteAllText(target, text);
+    Console.WriteLine($"{list.Problems.Count} bekannte Probleme, Signatur geprüft.");
+    return 0;
+}
 
 // Erstellt die signierte Beschreibung einer neuen Programmversion.
 // Aufruf: TreiberWaechter.Veroeffentlichen <paket.zip> <version> <ausgabe programm.json>

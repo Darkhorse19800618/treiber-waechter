@@ -27,6 +27,8 @@ internal sealed class MainForm : Form
     private readonly Button _excludeVersion = new() { Text = "Diese Version ausschließen", AutoSize = true, Enabled = false };
     private readonly Button _excludeDevice = new() { Text = "Gerät ausschließen", AutoSize = true, Enabled = false };
 
+    private readonly Button _problemInfo = new() { Text = "Mehr zum Problem …", AutoSize = true, Enabled = false };
+
     private readonly ListView _history = NewList(("Zeit", 120), ("Art", 110), ("Gerät", 240), ("Alt", 100), ("Neu", 100), ("Meldung", 480));
     private readonly Button _export = new() { Text = "Verlauf exportieren …", AutoSize = true };
 
@@ -59,7 +61,7 @@ internal sealed class MainForm : Form
         top.Controls.Add(_status, 0, 0);
         top.Controls.Add(_checkNow, 1, 0);
 
-        _tabs.TabPages.Add(Page("Geräte", _devices, _onlyAction, _install, _installAll, _excludeVersion, _excludeDevice));
+        _tabs.TabPages.Add(Page("Geräte", _devices, _onlyAction, _install, _installAll, _excludeVersion, _excludeDevice, _problemInfo));
         _tabs.TabPages.Add(Page("Verlauf", _history, _export));
         _tabs.TabPages.Add(Page("Sicherungen", _backups, _rollback));
         var settingsPage = new TabPage("Einstellungen") { Padding = new Padding(8) };
@@ -87,6 +89,7 @@ internal sealed class MainForm : Form
         {
             if (Selected() is { OfferKey: { } key } d &&
                 Confirm((d.State == DeviceState.Konflikt ? $"Version {d.Version} wurde nicht vom Treiber-Wächter eingerichtet. Tauscht Windows sie danach wieder, fragt der Treiber-Wächter erneut.\n\n" : "") +
+                        (d.OfferProblem is { } p ? $"⚠ Zu dieser Version ist ein Problem bekannt:\n{p.Text}\n\n" : "") +
                         $"„{d.OfferTitle}“ für {d.Name} jetzt installieren?\n\nVorher werden der bisherige Treiber und ein Wiederherstellungspunkt gesichert."))
                 await Run(ServiceClient.SendAsync(Commands.Approve, key));
         };
@@ -103,6 +106,11 @@ internal sealed class MainForm : Form
             if (Selected() is { OfferKey: { } key } d)
                 await Run(ServiceClient.SendAsync(Commands.ExcludeOffer, new ExcludeRequest(d.InstanceId, key)));
         };
+        _problemInfo.Click += (_, _) =>
+        {
+            if (Selected() is { } d && (d.OfferProblem ?? d.InstalledProblem) is { } p && p.Url.StartsWith("https://", StringComparison.Ordinal))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(p.Url) { UseShellExecute = true });
+        };
         _excludeDevice.Click += async (_, _) =>
         {
             if (Selected() is not { } d) return;
@@ -118,8 +126,8 @@ internal sealed class MainForm : Form
         };
         _devices.DoubleClick += (_, _) =>
         {
-            if (Selected() is { Note.Length: > 0 } d)
-                MessageBox.Show(this, $"{d.Name}\nInstalliert: {d.Version}{(d.OfferVersion is null ? "" : $"\nVerfügbar: {d.OfferVersion}")}\n\n{d.Note}", Texts.State(d.State), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (Selected() is { } d && Texts.Note(d) is { Length: > 0 } note)
+                MessageBox.Show(this, $"{d.Name}\nInstalliert: {d.Version}{(d.OfferVersion is null ? "" : $"\nVerfügbar: {d.OfferVersion}")}\n\n{note}", Texts.State(d.State), MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         _backups.SelectedIndexChanged += (_, _) => _rollback.Enabled = _backups.SelectedItems.Count == 1;
         _rollback.Click += async (_, _) =>
@@ -258,6 +266,7 @@ internal sealed class MainForm : Form
         if (updates > 0) parts.Add($"{updates} Updates verfügbar");
         if (problems > 0) parts.Add($"{problems} mit Problem");
         if (s.Devices.Count(d => d.State == DeviceState.Konflikt) is var conflicts and > 0) parts.Add($"{conflicts} mit Konflikt");
+        if (s.Devices.Count(d => d.State == DeviceState.BekanntesProblem) is var known and > 0) parts.Add($"{known} mit bekanntem Problem");
         if (s.PendingReboots > 0) parts.Add("Neustart ausstehend");
         var check = s.IsBusy && s.Activity is { } a
             ? a
@@ -286,8 +295,8 @@ internal sealed class MainForm : Form
                     Texts.Date(d.DriverDate),
                     Texts.State(d.State),
                     d.OfferVersion ?? (d.OfferKey is null ? "" : "neuer"),
-                    d.Note ?? "",
-                ], lvg) { Tag = d, ForeColor = Texts.StateColor(d.State), UseItemStyleForSubItems = true, ToolTipText = d.Note ?? "" };
+                    Texts.Note(d),
+                ], lvg) { Tag = d, ForeColor = Texts.StateColor(d.State), UseItemStyleForSubItems = true, ToolTipText = Texts.Note(d) };
                 _devices.Items.Add(item);
                 if (d.InstanceId == selected) item.Selected = true;
             }
@@ -306,6 +315,7 @@ internal sealed class MainForm : Form
         _installAll.Text = OpenOffers().Count is var n and > 0 ? $"Alle installieren ({n})" : "Alle installieren";
         _excludeVersion.Enabled = d is { OfferKey: not null };
         _excludeVersion.Text = d?.State == DeviceState.Konflikt ? "Installierte Version behalten" : "Diese Version ausschließen";
+        _problemInfo.Enabled = d is { OfferProblem: not null } or { InstalledProblem: not null };
         _excludeDevice.Enabled = d is not null;
         _excludeDevice.Text = d?.State == DeviceState.Ausgeschlossen ? "Ausschluss aufheben" : "Gerät ausschließen";
     }

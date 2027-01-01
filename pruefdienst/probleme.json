@@ -1,0 +1,77 @@
+[
+  {
+    "id": "nvidia-621.47",
+    "text": "Einzelne Nutzer mit Grafikkarten der Reihen RTX 40 und RTX 50 berichten von schwarzem Bildschirm und Abstürzen in Spielen.",
+    "url": "https://www.guru3d.com/story/nvidia-62147-driver-draws-user-reports-of-black-screens-and-game-crashes/",
+    "confirmed": false,
+    "hardwareIds": [
+      "PCI\\VEN_10DE&DEV_26", "PCI\\VEN_10DE&DEV_27", "PCI\\VEN_10DE&DEV_28",
+      "PCI\\VEN_10DE&DEV_2B", "PCI\\VEN_10DE&DEV_2C", "PCI\\VEN_10DE&DEV_2D", "PCI\\VEN_10DE&DEV_2F"
+    ],
+    "minVersion": "32.0.16.2147",
+    "maxVersion": "32.0.16.2147"
+  },
+  {
+    "id": "nvidia-621.01",
+    "text": "Auf manchen Grafikkarten der Reihe RTX 50 bleiben Videos stehen oder werden schwarz.",
+    "url": "https://www.club386.com/nvidia-geforce-hotfix-driver-621-12/",
+    "confirmed": true,
+    "fixedIn": "621.14",
+    "hardwareIds": ["PCI\\VEN_10DE&DEV_2B", "PCI\\VEN_10DE&DEV_2C", "PCI\\VEN_10DE&DEV_2D", "PCI\\VEN_10DE&DEV_2F"],
+    "minVersion": "32.0.16.2101",
+    "maxVersion": "32.0.16.2101"
+  },
+  {
+    "id": "nvidia-595.59",
+    "text": "NVIDIA hat diese Version zurückgezogen, weil die Lüftersteuerung der Grafikkarte gestört sein kann.",
+    "url": "https://www.neowin.net/news/nvidia-pulls-its-latest-driver-due-to-problems-with-fan-controls/",
+    "confirmed": true,
+    "hardwareIds": ["PCI\\VEN_10DE&DEV_"],
+    "minVersion": "32.0.15.9559",
+    "maxVersion": "32.0.15.9559"
+  },
+  {
+    "id": "amd-26.12.1",
+    "text": "In Browsern und Videoprogrammen können Videos hängen und dieselben Sekunden wiederholen, während der Ton weiterläuft.",
+    "url": "https://www.club386.com/amd-software-adrenalin-edition-26-11-2-video-bug/",
+    "confirmed": true,
+    "hardwareIds": ["PCI\\VEN_1002&DEV_"],
+    "minVersion": "32.0.32031.5009",
+    "maxVersion": "32.0.32031.5009"
+  },
+  {
+    "id": "amd-26.6.2-win10",
+    "text": "Unter Windows 10 kann die Grafikkarte nach der Installation mit einem Fehler im Geräte-Manager stehen.",
+    "url": "https://www.guru3d.com/story/amd-confirms-adrenalin-2662-driver-bug-affecting-windows-10-systems/",
+    "confirmed": true,
+    "fixedIn": "26.6.4",
+    "hardwareIds": ["PCI\\VEN_1002&DEV_"],
+    "minVersion": "32.0.31021.1015",
+    "maxVersion": "32.0.31021.1015",
+    "maxOsBuild": 19045
+  },
+  {
+    "id": "intel-sst-10.29.0.5152",
+    "text": "Auf PCs mit Intel-Prozessoren der 11. Generation kann Windows 11 mit einem Bluescreen abstürzen.",
+    "url": "https://learn.microsoft.com/en-us/windows/release-health/known-issues/known-issue-2746",
+    "confirmed": true,
+    "fixedIn": "10.29.0.5714",
+    "hardwareIds": ["PCI\\VEN_8086&DEV_"],
+    "minVersion": "10.29.0.5152",
+    "maxVersion": "10.29.0.5152",
+    "minOsBuild": 22000,
+    "maxOsBuild": 22631
+  },
+  {
+    "id": "intel-sst-10.30.0.5152",
+    "text": "Auf PCs mit Intel-Prozessoren der 11. Generation kann Windows 11 mit einem Bluescreen abstürzen.",
+    "url": "https://learn.microsoft.com/en-us/windows/release-health/known-issues/known-issue-2746",
+    "confirmed": true,
+    "fixedIn": "10.30.0.5714",
+    "hardwareIds": ["PCI\\VEN_8086&DEV_"],
+    "minVersion": "10.30.0.5152",
+    "maxVersion": "10.30.0.5152",
+    "minOsBuild": 22000,
+    "maxOsBuild": 22631
+  }
+]

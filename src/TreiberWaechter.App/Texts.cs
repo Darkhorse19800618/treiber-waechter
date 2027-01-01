@@ -22,6 +22,7 @@ internal static class Texts
         DeviceState.KeinTreiber => "Kein Treiber",
         DeviceState.Ausgeschlossen => "Ausgeschlossen",
         DeviceState.Konflikt => "Konflikt, bitte entscheiden",
+        DeviceState.BekanntesProblem => "Bekanntes Problem, bitte entscheiden",
         _ => s.ToString(),
     };
 
@@ -31,9 +32,17 @@ internal static class Texts
         DeviceState.Problem or DeviceState.KeinTreiber => Color.FromArgb(180, 30, 30),
         DeviceState.Wartezeit => Color.FromArgb(120, 90, 0),
         DeviceState.Ausgeschlossen => Color.Gray,
-        DeviceState.Konflikt => Color.FromArgb(170, 80, 0),
+        DeviceState.Konflikt or DeviceState.BekanntesProblem => Color.FromArgb(170, 80, 0),
         _ => SystemColors.WindowText,
     };
+
+    /// <summary>Hinweis eines Geräts samt Warnungen vor bekannten Problemen (F19).</summary>
+    public static string Note(DeviceStatusDto d) => string.Join(" ", new[]
+    {
+        d.OfferProblem is { } o ? $"⚠ Version {d.OfferVersion}: {o.Text}" : null,
+        d.Note,
+        d.InstalledProblem is { } i ? $"⚠ Installierte Version {d.Version}: {i.Text}" : null,
+    }.Where(t => !string.IsNullOrEmpty(t)));
 
     public static string Kind(HistoryKind k) => k switch
     {

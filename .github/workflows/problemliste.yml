@@ -1,0 +1,46 @@
+# Signiert pruefdienst/probleme.json und veröffentlicht sie im Zweig "probleme".
+# Die PCs lesen sie bei jeder Treiberprüfung; eine neue Programmversion ist dafür nicht nötig.
+name: Problemliste
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pruefdienst/probleme.json"
+      - ".github/workflows/problemliste.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: problemliste
+  cancel-in-progress: false
+
+jobs:
+  liste:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Prüfen und signieren
+        env:
+          TW_SIGNING_KEY: ${{ secrets.TW_SIGNING_KEY }}
+        run: |
+          mkdir ausgabe
+          dotnet run --project veroeffentlichung/TreiberWaechter.Veroeffentlichen -c Release -- --probleme pruefdienst/probleme.json ausgabe/bekannte-probleme.json
+      - name: Veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd ausgabe
+          git init -q -b probleme
+          git config user.name "Problemliste"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bekannte-probleme.json
+          git commit -q -m "Problemliste $(date -u +%F)"
+          git push -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" probleme

@@ -41,6 +41,12 @@ Ab Version 0.6.0 hält sich der Treiber-Wächter selbst aktuell. Er sucht alle
 Startet die neue Version nicht, kommt die alte von selbst zurück. Abschalten oder
 sofort suchen: Reiter "Einstellungen".
 
+Treiber mit bekannten Problemen
+-------------------------------
+Ist zu einer Treiberversion ein ernstes Problem bekannt, wird sie nicht von selbst
+installiert. Das Gerät zeigt "Bekanntes Problem, bitte entscheiden" und den Grund.
+"Mehr zum Problem" öffnet die Quelle im Browser.
+
 Wenn ein Treiber Probleme macht
 -------------------------------
 Reiter "Sicherungen": Gerät auswählen, "Auf diese Version zurücksetzen".

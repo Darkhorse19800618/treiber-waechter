@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - "pruefdienst/**"
+      - "!pruefdienst/probleme.json"   # eigener Ablauf „Problemliste“
       - "tools/**"
       - ".github/workflows/pruefdienst.yml"
 

@@ -18,6 +18,10 @@ public sealed record DeviceStatusDto
     public string? OfferVersion { get; init; }
     public DateTime? OfferDate { get; init; }
     public string? Note { get; init; }
+    /// <summary>Bekanntes Problem der angebotenen Version (F19).</summary>
+    public ProblemNotice? OfferProblem { get; init; }
+    /// <summary>Bekanntes Problem der installierten Version.</summary>
+    public ProblemNotice? InstalledProblem { get; init; }
 }
 
 /// <summary>Was ein Prüflauf ergeben hat: Zusammenfassung und je Gerät installiert, fehlgeschlagen, zurückgesetzt …</summary>

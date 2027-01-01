@@ -106,6 +106,7 @@ public static class UpdatePlanner
             DecisionKind.FreigabeNoetig => DeviceState.FreigabeNoetig,
             DecisionKind.Zurueckgehalten => DeviceState.Wartezeit,
             DecisionKind.Konflikt => DeviceState.Konflikt,
+            DecisionKind.BekanntesProblem => DeviceState.BekanntesProblem,
             _ => DeviceState.Aktuell,
         };
     }

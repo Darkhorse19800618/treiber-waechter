@@ -13,6 +13,9 @@
     <ProjectReference Include="..\..\src\TreiberWaechter.Core\TreiberWaechter.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\pruefdienst\probleme.json" Link="probleme.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>
