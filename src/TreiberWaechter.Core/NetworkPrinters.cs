@@ -14,12 +14,21 @@ public static partial class NetworkPrinters
     private static readonly string[] VirtualDrivers =
         ["Microsoft Print To PDF", "Microsoft XPS", "Microsoft Shared Fax", "Send to Microsoft OneNote", "Microsoft Software Printer", "Remote Desktop Easy Print"];
 
-    /// <summary>Echter Drucker, der nicht schon als USB-Gerät in der Geräteliste steht.</summary>
-    public static bool IsNetworkPrinter(string? port, string? driver) =>
-        !string.IsNullOrWhiteSpace(port) && !LocalPort().IsMatch(port) &&
+    /// <summary>
+    /// Echter Drucker im Netz. PDF- und Bilddrucker (PDF-XChange, PaperPort …) bringen eigene Anschlüsse mit, deshalb zählt nur,
+    /// was erkennbar ins Netz führt: der Anschlussdienst von Windows, dem der Anschluss gehört, oder der Name des Anschlusses.
+    /// </summary>
+    public static bool IsNetworkPrinter(string? port, string? monitor, string? driver) =>
+        !string.IsNullOrWhiteSpace(port) && (NetworkMonitor().IsMatch(monitor ?? "") || NetworkPort().IsMatch(port)) &&
         !VirtualDrivers.Any(v => driver?.StartsWith(v, StringComparison.OrdinalIgnoreCase) == true);
 
-    // USB und alte Kabelanschlüsse, Ausgabe in Dateien, Fax, OneNote und Drucker aus einer Fernsitzung.
-    [GeneratedRegex(@"^(USB\d|DOT4|LPT\d|COM\d|TS\d|FILE:|PORTPROMPT:|NUL:?$|SHRFAX:|XPSPort:|Microsoft\.Office\.OneNote)", RegexOptions.IgnoreCase)]
-    private static partial Regex LocalPort();
+    /// <summary>Ohne echte Angabe steht in der Druckerliste 0.0.0.0.</summary>
+    public static string? CleanVersion(string? version) => version is null || version.All(c => c is '0' or '.') ? null : version;
+
+    // Windows selbst (TCP/IP, WSD, IPP, LPR) und die Anschlussdienste von Canon, Epson und Brother.
+    [GeneratedRegex(@"TCP/?IP|\bWSD\b|\bIPP\b|Internet|\bLPR\b|BJNP|EpsonNet|Network|\bLAN\b", RegexOptions.IgnoreCase)]
+    private static partial Regex NetworkMonitor();
+
+    [GeneratedRegex(@"^(IP_|WSD-|IPP|https?:|\\\\|CNBJNP_|BR[NW][0-9A-F]{6}|\d{1,3}(\.\d{1,3}){3})", RegexOptions.IgnoreCase)]
+    private static partial Regex NetworkPort();
 }

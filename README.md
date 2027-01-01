@@ -54,6 +54,7 @@ sieht er nach, was angekommen ist, und setzt ein gestörtes Gerät auf die Siche
 
 `PrinterInventory` liest Netzwerkdrucker aus der Druckerliste von Windows. Sie erscheinen mit Treiberversion als „Nur Anzeige“ und werden
 nie aktualisiert, weil ein neuer Treiber im Treiberspeicher an einer bestehenden Warteschlange nichts ändert. USB-Drucker laufen wie andere Geräte.
+PDF- und Bilddrucker erscheinen nicht: Als Netzwerkdrucker zählt nur, wessen Anschluss erkennbar ins Netz führt (`NetworkPrinters`).
 
 ## Treiberquelle sperren
 
@@ -103,7 +104,8 @@ Noch offen:
 
 - **N11** nur teilweise: Hersteller in der Treiberliste lassen sich ohne neue Programmversion ergänzen, eigene Kataloge von PC-Herstellern nicht.
 - Digitale Signatur des Programms (SmartScreen). Das Setup-Programm gibt es seit 0.9.0.
-- **N07** auf Pascals PCs nachmessen. Auf dem Windows-Rechner von GitHub prüft der Ablauf „Verbrauch“ die Grenzwerte
+- **N07** am echten PC nachmessen: 0.13.0 brauchte dort am 01.01.2027 nach geschlossenem Fenster 56 MB, seit 0.13.1 gibt
+  `MemoryRelease` den Speicher regelmäßig frei. Auf dem Windows-Rechner von GitHub prüft der Ablauf „Verbrauch“ die Grenzwerte
   (30.12.2026: Dienst und Symbol zusammen 0,05 % CPU, 13 bis 17 MB; vorher 121 MB).
 
 ## Selbstaktualisierung (F20)

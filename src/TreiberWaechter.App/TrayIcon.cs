@@ -38,7 +38,11 @@ internal sealed partial class TrayIcon : ApplicationContext
         _icon.DoubleClick += (_, _) => ShowWindow();
 
         _lastSeenUtc = ReadLastSeen() ?? DateTime.UtcNow;
-        _timer.Tick += async (_, _) => await TickAsync();
+        _timer.Tick += async (_, _) =>
+        {
+            await TickAsync();
+            if (_form is not { Visible: true }) MemoryRelease.IfDue();
+        };
         _timer.Start();
         _ = TickAsync();
 
