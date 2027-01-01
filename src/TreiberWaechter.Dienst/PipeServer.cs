@@ -100,6 +100,8 @@ public sealed class PipeServer(
                 logger.LogError(ex, "Fehler bei einer Anfrage der Oberfläche.");
             }
         }
+        // Die Oberfläche fragt jede Minute nach. Während einer Prüfung nicht dazwischenfunken, danach räumt der Zeitplan auf.
+        if (!engine.Status.IsBusy) MemoryRelease.IfDue();
     }
 
     private async Task<PipeResponse> DispatchAsync(PipeRequest request, CancellationToken ct)

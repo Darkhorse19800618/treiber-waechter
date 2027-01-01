@@ -471,6 +471,8 @@ internal sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
+            // Erst zurückkehren, damit das Fenster sofort verschwindet.
+            BeginInvoke(MemoryRelease.Now);
         }
         base.OnFormClosing(e);
     }
