@@ -28,4 +28,5 @@ jobs:
               Write-Host "  11.0.$v $($r.StatusCode)"
             }
           }
-          if (-not $treffer) { $pl | Where-Object { $_.OuterXml -match 'HP Laptop|HP Notebook|Pavilion' } | Select-Object -First 5 | ForEach-Object { Write-Host "BEISPIEL $($_.OuterXml.Substring(0,[Math]::Min(300,$_.OuterXml.Length)))" } }
+          foreach ($w in 'EliteBook','ProBook','Laptop','Pavilion','ENVY','OMEN','17 inch','17.3') { Write-Host "ZAHL $w $(@($pl | Where-Object { $_.OuterXml -match [regex]::Escape($w) }).Count)" }
+          $pl | Select-Object -First 2 | ForEach-Object { Write-Host "BEISPIEL $($_.OuterXml.Substring(0,[Math]::Min(400,$_.OuterXml.Length)))" }
