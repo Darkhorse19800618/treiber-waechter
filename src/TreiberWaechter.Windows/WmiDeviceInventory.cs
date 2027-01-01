@@ -68,7 +68,9 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                 var hardwareIds = mo["HardwareID"] as string[] ?? [];
                 if (hardwareIds.Length == 0) continue; // Ohne Hardware-ID lässt sich kein Treiber zuordnen.
 
-                drivers.TryGetValue(id, out var driver);
+                // Manche Treiber fehlen in der WMI-Liste. Ohne diesen zweiten Blick gälte das Gerät als treiberlos,
+                // und ein Update würde ohne Sicherung des bisherigen Treibers installiert.
+                var driver = drivers.GetValueOrDefault(id) ?? FromDevice(id);
                 result.Add(new DeviceInfo
                 {
                     InstanceId = id,
@@ -84,6 +86,15 @@ public sealed class WmiDeviceInventory : IDeviceInventory
         }
         return result;
     }
+
+    private static InstalledDriver? FromDevice(string id) => DeviceProperties.DriverInf(id) is not { } inf ? null : new InstalledDriver
+    {
+        Version = DeviceProperties.DriverVersion(id),
+        Date = DeviceProperties.DriverDate(id),
+        InfName = inf,
+        IsSigned = InfSignature.IsSigned(inf),
+        MatchedHardwareId = DeviceProperties.MatchingId(id),
+    };
 
     private static DateTime? ParseCimDate(string? value)
     {

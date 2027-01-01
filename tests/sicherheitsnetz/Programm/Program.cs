@@ -6,6 +6,21 @@ using TreiberWaechter.Windows;
 
 // Spielt Sichern, Installieren und Zurückholen mit dem echten Ablauf auf einem echten Windows durch.
 // Aufruf: <Ordner mit v1, v2, v3 (kaputt) und fremd> <Arbeitsordner>. Nur für Wegwerf-Rechner gedacht.
+if (args[0] == "punkt")
+{
+    // Legt mit dem echten Code einen Wiederherstellungspunkt an. Aufruf: punkt <Ergebnisdatei>
+    var watch = Stopwatch.StartNew();
+    string result;
+    try
+    {
+        var (ok, message) = await new DriverBackup(Path.GetTempPath(), Console.WriteLine).EnsureRestorePointAsync("Treiber-Wächter: Test", CancellationToken.None);
+        result = $"{(ok ? "OK" : "FEHLER")} nach {watch.Elapsed.TotalSeconds:0} s: {message}";
+    }
+    catch (Exception ex) { result = "FEHLER " + ex; }
+    File.WriteAllText(args[1], result);
+    return 0;
+}
+
 var packages = Path.GetFullPath(args[0]);
 var work = Path.GetFullPath(args[1]);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -132,7 +147,9 @@ internal sealed class OnlyDevice(string hardwareId) : IDeviceInventory
     private readonly WmiDeviceInventory _real = new() { IncludeVirtual = true };
 
     public async Task<IReadOnlyList<DeviceInfo>> GetDevicesAsync(CancellationToken ct) =>
-        [.. (await _real.GetDevicesAsync(ct)).Where(d => d.Matches(hardwareId))];
+        // Das Wegwerf-Zertifikat der Testtreiber erkennt WMI nicht als Signatur an; darum geht es hier nicht.
+        [.. (await _real.GetDevicesAsync(ct)).Where(d => d.Matches(hardwareId))
+            .Select(d => d.Driver is { IsThirdParty: true } t ? d with { Driver = t with { IsSigned = true } } : d)];
 
     public async Task<DeviceInfo?> Get() => (await GetDevicesAsync(CancellationToken.None)).FirstOrDefault();
 
