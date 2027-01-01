@@ -66,7 +66,7 @@ jobs:
           mkdir ausgabe
           dotnet run --project veroeffentlichung/TreiberWaechter.Veroeffentlichen -c Release -- "artifacts/TreiberWaechter-$VERSION.zip" "$VERSION" ausgabe/programm.json
       - name: Paket hochladen
-        run: gh release create "v$VERSION" "artifacts/TreiberWaechter-$VERSION.zip" artifacts/TreiberWaechter-Setup.exe --target "$GITHUB_SHA" --title "Treiber-Wächter $VERSION" --notes "Treiber-Wächter ab 0.6.0 richtet diese Version von selbst ein. Zum ersten Einrichten TreiberWaechter-Setup.exe herunterladen und starten."
+        run: gh release create "v$VERSION" "artifacts/TreiberWaechter-$VERSION.zip" artifacts/TreiberWaechter-Setup.exe --target "$GITHUB_SHA" --title "Treiber-Wächter $VERSION" --notes "Treiber-Wächter ab 0.6.0 richtet diese Version von selbst ein. Zum ersten Einrichten TreiberWaechter-Setup.exe herunterladen und starten. Privates Hobbyprojekt, noch in Erprobung: Nutzung auf eigenes Risiko und ohne Gewähr. Bitte vorher wichtige Daten sichern."
       - name: Version freigeben
         # Erst jetzt sehen die PCs die neue Version.
         run: |

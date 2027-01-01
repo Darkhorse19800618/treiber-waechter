@@ -5,6 +5,10 @@ Windows-Programm, das Gerätetreiber im Hintergrund aktuell hält. Grundlage ist
 
 ## Herunterladen
 
+> **Bitte vorher lesen:** Der Treiber-Wächter ist ein privates Hobbyprojekt und noch in Erprobung. Bisher lief er nur auf wenigen PCs.
+> Die Nutzung erfolgt auf eigenes Risiko und ohne Gewähr. Auch ein offizieller Treiber kann im Einzelfall Probleme machen.
+> Sichere deshalb vorher deine wichtigen Daten: Das Programm sichert nur Treiber, nicht deine eigenen Dateien.
+
 [TreiberWaechter-Setup.exe](https://github.com/Darkhorse19800618/treiber-waechter/releases/latest/download/TreiberWaechter-Setup.exe)
 für Windows 11 und Windows 10 22H2. Das Setup ist noch nicht digital signiert, deshalb warnt Windows beim Start:
 „Weitere Informationen“, dann „Trotzdem ausführen“.

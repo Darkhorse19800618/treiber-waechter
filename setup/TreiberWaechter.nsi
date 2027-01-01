@@ -38,6 +38,15 @@ SpaceTexts none
 • Das Programm hält sich auch selbst aktuell (abschaltbar).$\r$\n$\r$\n\
 Eine vorhandene Version wird ersetzt, Einstellungen und Verlauf bleiben erhalten."
 !insertmacro MUI_PAGE_WELCOME
+; Die Lizenzseite von NSIS zeigt hier nur den Hinweis; /S überspringt sie, die Selbstaktualisierung nutzt das Setup nicht.
+!define MUI_PAGE_HEADER_TEXT "Bitte vorher lesen"
+!define MUI_PAGE_HEADER_SUBTEXT "Hinweis zur Nutzung"
+!define MUI_LICENSEPAGE_TEXT_TOP " "
+!define MUI_LICENSEPAGE_TEXT_BOTTOM " "
+!define MUI_LICENSEPAGE_BUTTON "Installieren"
+!define MUI_LICENSEPAGE_CHECKBOX
+!define MUI_LICENSEPAGE_CHECKBOX_TEXT "Ich habe den Hinweis gelesen"
+!insertmacro MUI_PAGE_LICENSE "hinweis.txt"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "${PRODUKT} ist eingerichtet"
 !define MUI_FINISHPAGE_TEXT "Das Programm läuft jetzt im Hintergrund. Das Schild-Symbol findest du unten rechts neben der Uhr, die erste Suche beginnt nach etwa zwei Minuten."
