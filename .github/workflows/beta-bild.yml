@@ -1,0 +1,36 @@
+# Vorübergehend: Fenster mit Beispieldaten fotografieren.
+name: Beta-Bild
+on:
+  push:
+    branches: [claude/project-thread-mw9xb5]
+    paths: ['.github/workflows/beta-bild.yml']
+permissions: { contents: read }
+jobs:
+  bild:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: '10.0.x' }
+      - shell: pwsh
+        run: |
+          dotnet build tools/BetaProbe -c Release -v q -o pp; dotnet build src/TreiberWaechter.App -c Release -v q -o pa
+          Start-Process pp/BetaProbe.exe pipe -RedirectStandardOutput pipe.log
+          Start-Sleep 2; $app = Start-Process (Get-ChildItem pa/TreiberWaechter*.exe | Select-Object -First 1).FullName -PassThru; Start-Sleep 8
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+          function Bild($n) {
+            $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height
+            [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $m=New-Object IO.MemoryStream; $b.Save($m,[Drawing.Imaging.ImageFormat]::Png)
+            $t=[Convert]::ToBase64String($m.ToArray()); for($i=0;$i -lt $t.Length;$i+=4000){ Write-Host "BILD $n $($t.Substring($i,[Math]::Min(4000,$t.Length-$i)))" } }
+          $root=[Windows.Automation.AutomationElement]::RootElement
+          function Finde($name){ $root.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$name))) }
+          function Waehle($name){ (Finde $name).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep 1 }
+          Waehle 'NVIDIA GeForce RTX 3060'; Bild a
+          Waehle 'Realtek PCIe GbE'
+          $btn = Finde 'Beta-Treiber erlauben …'; "Knopf: $($null -ne $btn) aktiv $($btn.Current.IsEnabled)"
+          $r=$btn.Current.BoundingRectangle; Add-Type 'using System.Runtime.InteropServices;public class M{[DllImport("user32.dll")]public static extern bool SetCursorPos(int x,int y);[DllImport("user32.dll")]public static extern void mouse_event(int f,int x,int y,int d,int e);}'
+          [M]::SetCursorPos($r.X+$r.Width/2,$r.Y+$r.Height/2); [M]::mouse_event(2,0,0,0,0); [M]::mouse_event(4,0,0,0,0); Start-Sleep 2; Bild b
+          [Windows.Forms.SendKeys]::SendWait('{TAB}'); [Windows.Forms.SendKeys]::SendWait('%j'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('%y'); Start-Sleep 3
+          Get-Content pipe.log | Select-String beta-erlauben
+          Stop-Process $app -Force; Get-Process BetaProbe | Stop-Process -Force

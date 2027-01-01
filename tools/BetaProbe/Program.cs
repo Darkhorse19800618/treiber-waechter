@@ -1,4 +1,21 @@
 using TreiberWaechter.Core; using TreiberWaechter.Windows;
+if (args[0] == "pipe")
+{
+    var status = new StatusDto { LastCheckUtc = DateTime.UtcNow, LastCheckResult = "1 wartend.", Devices = [
+        new() { InstanceId = "A", Name = "NVIDIA GeForce RTX 3060", DeviceClass = "Display", Version = "32.0.16.2147", DriverDate = new DateTime(2026, 11, 28), State = DeviceState.FreigabeNoetig, OfferKey = "hersteller-beta:x", OfferTitle = "NVIDIA GeForce Hotfix 621.60 (Beta)", OfferVersion = "32.0.16.2160", OfferIsBeta = true, BetaAllowed = true, Note = "Beta-Treiber (Vorabversion). Er wird nur installiert, wenn du auf „Jetzt installieren“ klickst." },
+        new() { InstanceId = "B", Name = "Realtek PCIe GbE", DeviceClass = "Net", Version = "10.60.1.0", State = DeviceState.Aktuell } ] };
+    while (true)
+    {
+        using var pipe = new System.IO.Pipes.NamedPipeServerStream(PipeNames.Service, System.IO.Pipes.PipeDirection.InOut, 5, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+        pipe.WaitForConnection();
+        using var rd = new StreamReader(pipe, leaveOpen: true); var line = rd.ReadLine() ?? "";
+        var req = System.Text.Json.JsonSerializer.Deserialize<PipeRequest>(line, Json.Compact)!;
+        Console.WriteLine(line);
+        object? data = req.Command switch { Commands.Status => status, Commands.GetSettings => new Settings(), Commands.History => new List<HistoryEntry>(), _ => null };
+        pipe.Write(System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(PipeResponse.Success(data, "ok"), Json.Compact) + "\n")); pipe.Flush();
+        try { pipe.WaitForPipeDrain(); } catch (IOException) { }
+    }
+}
 var pem = File.ReadAllText(args[1]); var url = args[0];
 DeviceInfo Gpu(string v) => new() { InstanceId = "GPU", Name = "RTX 3060", DeviceClass = "Display",
     HardwareIds = [@"PCI\VEN_10DE&DEV_2504&SUBSYS_40741458&REV_A1", @"PCI\VEN_10DE&DEV_2504&SUBSYS_40741458"], CompatibleIds = [@"PCI\VEN_10DE&DEV_2504&REV_A1", @"PCI\VEN_10DE&DEV_2504"],
