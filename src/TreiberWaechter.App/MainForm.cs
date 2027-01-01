@@ -243,7 +243,7 @@ internal sealed class MainForm : Form
         {
             failedCount > 0 && okCount > 0 ? $"⚠ Prüfung um {time} Uhr: {okCount} von {okCount + failedCount} Updates installiert, {failedCount} nicht.{reboot}"
             : failedCount > 0 ? $"⚠ Prüfung um {time} Uhr: {failedCount} Updates nicht installiert."
-            : okCount > 0 ? $"✓ Prüfung um {time} Uhr: {okCount} Updates installiert.{reboot}"
+            : okCount > 0 ? $"✓ Prüfung um {time} Uhr: {(okCount == 1 ? "1 Update" : $"{okCount} Updates")} installiert.{reboot}"
             : $"✓ Prüfung um {time} Uhr abgeschlossen: {run.Summary}",
         };
         // Probleme zuerst, damit man sie nicht suchen muss.
