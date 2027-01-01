@@ -16,10 +16,13 @@ public sealed class WmiDeviceInventory : IDeviceInventory
         "SoftwareDevice", "SoftwareComponent", "Volume", "VolumeSnapshot", "LegacyDriver", "Computer",
     };
 
+    /// <summary>Nur für Tests: auch virtuelle Geräte (ROOT\…) liefern.</summary>
+    public bool IncludeVirtual { get; init; }
+
     public Task<IReadOnlyList<DeviceInfo>> GetDevicesAsync(CancellationToken ct) =>
         Task.Run<IReadOnlyList<DeviceInfo>>(() => Read(ct), ct);
 
-    private static List<DeviceInfo> Read(CancellationToken ct)
+    private List<DeviceInfo> Read(CancellationToken ct)
     {
         var drivers = new Dictionary<string, InstalledDriver>(StringComparer.OrdinalIgnoreCase);
         using (var searcher = new ManagementObjectSearcher(
@@ -58,7 +61,7 @@ public sealed class WmiDeviceInventory : IDeviceInventory
                 var id = mo["DeviceID"] as string;
                 if (string.IsNullOrEmpty(id)) continue;
                 if (mo["Present"] is false) continue;
-                if (IgnoredPrefixes.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase))) continue;
+                if (!IncludeVirtual && IgnoredPrefixes.Any(p => id.StartsWith(p, StringComparison.OrdinalIgnoreCase))) continue;
                 var cls = mo["PNPClass"] as string ?? "";
                 if (IgnoredClasses.Contains(cls)) continue;
 
