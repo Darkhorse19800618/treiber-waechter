@@ -129,6 +129,7 @@ public sealed class PipeServer(
                 return PipeResponse.Success(message: "Prüfung gestartet.");
 
             case Commands.UpdateProgram:
+                updater.AnnounceSearch();
                 trigger.FireProgramUpdate();
                 return PipeResponse.Success(message: "Suche nach einer neuen Version gestartet.");
 

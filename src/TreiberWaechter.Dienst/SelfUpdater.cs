@@ -24,6 +24,12 @@ public sealed class SelfUpdater(UpdateEngine engine, ILogger<SelfUpdater> logger
 
     public string? LastMessage => _message ?? _store.Load().LastMessage;
 
+    /// <summary>
+    /// Gleich beim Klick, nicht erst wenn die Suche beginnt: Sonst zeigt das Fenster bis zum Ergebnis noch die alte Meldung
+    /// („aktuell“), und der Klick sieht wirkungslos aus.
+    /// </summary>
+    public void AnnounceSearch() => _message = "Suche läuft. Gibt es eine neue Version, startet der Treiber-Wächter gleich neu.";
+
     public bool IsDue() =>
         engine.Settings.AutoUpdateProgram && DateTime.UtcNow >= (_store.Load().NextCheckUtc ?? DateTime.MinValue) && engine.CanInstallNow();
 
