@@ -40,7 +40,7 @@ public static class SrClient
     public static int RunHelper(string description)
     {
         // Administratoren, SYSTEM, LocalService, NetworkService und der Prozess selbst, wie von Microsoft vorgegeben.
-        if (ConvertStringSecurityDescriptorToSecurityDescriptorW("O:BAG:BAD:(A;;0x3;;;LS)(A;;0x3;;;NS)(A;;0x3;;;PS)(A;;0x3;;;SY)(A;;0x3;;;BA)", 1, out var relative, out _))
+        if (Environment.GetEnvironmentVariable("TW_OHNE_COM") is null && ConvertStringSecurityDescriptorToSecurityDescriptorW("O:BAG:BAD:(A;;0x3;;;LS)(A;;0x3;;;NS)(A;;0x3;;;PS)(A;;0x3;;;SY)(A;;0x3;;;BA)", 1, out var relative, out _))
         {
             // CoInitializeSecurity nimmt nur absolute Beschreibungen an.
             int sd = 0, dacl = 0, sacl = 0, owner = 0, group = 0;
@@ -76,6 +76,7 @@ public static class SrClient
         {
             var info = new RestorePointInfo { EventType = BeginSystemChange, RestorePtType = DeviceDriverInstall, Description = description };
             if (!SRSetRestorePointW(ref info, out var status)) return (false, status.Status);
+            Console.WriteLine($"Punkt {status.SequenceNumber}.");
             var end = new RestorePointInfo { EventType = EndSystemChange, RestorePtType = 0, SequenceNumber = status.SequenceNumber, Description = "" };
             SRSetRestorePointW(ref end, out _);
             return (true, 0);
