@@ -183,8 +183,8 @@ public sealed class UpdateEngine
             {
                 var found = await source.SearchAsync(devices, ct);
                 offers.AddRange(found);
-                // Der Katalog eines anderen PC-Herstellers wurde gar nicht gefragt und soll nicht im Verlauf stehen.
-                if (found.Count > 0 || !source.IsPcManufacturer) _searched.Add($"{source.DisplayName}: {found.Count} passende Einträge");
+                // Kataloge anderer PC-Hersteller und die Beta-Liste ohne Erlaubnis wurden gar nicht gefragt und stehen nicht im Verlauf.
+                if (found.Count > 0 || !(source.IsPcManufacturer || source.Id.EndsWith("-beta", StringComparison.Ordinal))) _searched.Add($"{source.DisplayName}: {found.Count} passende Einträge");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

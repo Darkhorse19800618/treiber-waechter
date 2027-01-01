@@ -117,6 +117,9 @@ public sealed class PrinterAndSignatureTests
     [InlineData(0x800B0109u, true)]
     [InlineData(0xE000022Fu, true)]
     [InlineData(0xE0000247u, true)]
+    // Am 01.01.2027 auf Windows 11 gemessen: fremder Herausgeber, INF oder Treiberdatei nachträglich verändert.
+    [InlineData(0xE0000242u, true)]
+    [InlineData(0xE000024Bu, true)]
     [InlineData(259u, false)]
     [InlineData(2u, false)]
     public void Signature_errors_are_recognised(uint code, bool expected) => Assert.Equal(expected, DriverSignatureErrors.IsSignatureError(unchecked((int)code)));

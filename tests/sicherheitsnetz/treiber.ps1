@@ -51,7 +51,22 @@ Add-Printer -Name 'Testdrucker im Netz' -DriverName 'Generic / Text Only' -PortN
 Get-Printer -ErrorAction Continue | Format-Table Name, DriverName, PortName | Out-String | Write-Host
 Paket fremd twfremd 'ROOT\TWINBOX' '06/16/2026' '99.0.0.0' $ohne
 
-dotnet run --project tests/sicherheitsnetz/Programm -c Release -- $ordner "$env:RUNNER_TEMP\sn"
-$code = $LASTEXITCODE
+# Wie der echte Dienst als SYSTEM laufen lassen. In einer Sitzung mit Bildschirm fragt Windows bei unsignierten Treibern
+# in einem Fenster nach und pnputil wartet ewig; im Dienst lehnt es sofort ab.
+$bau = "$env:RUNNER_TEMP\programm"; $ausgabe = "$env:RUNNER_TEMP\ausgabe.txt"
+dotnet build tests/sicherheitsnetz/Programm -c Release -v q -o $bau
+if ($LASTEXITCODE) { exit 1 }
+@"
+@echo off
+set DOTNET_ROOT=$(Split-Path (Get-Command dotnet).Source)
+"$bau\TreiberWaechter.Sicherheitsnetz.exe" "$ordner" "$env:RUNNER_TEMP\sn" > "$ausgabe" 2>&1
+echo ENDE %errorlevel%>> "$ausgabe"
+"@ | Set-Content "$env:RUNNER_TEMP\start.cmd" -Encoding ascii
+schtasks /create /tn Sicherheitsnetz /tr "$env:RUNNER_TEMP\start.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST /f | Out-Null
+schtasks /run /tn Sicherheitsnetz | Out-Null
+$ende = (Get-Date).AddMinutes(6)
+do { Start-Sleep 3; $text = if (Test-Path $ausgabe) { Get-Content $ausgabe -Encoding utf8 } } until (($text | Select-Object -Last 1) -like 'ENDE *' -or (Get-Date) -gt $ende)
+$text | Write-Host
+$code = if (($text | Select-Object -Last 1) -eq 'ENDE 0') { 0 } else { 1 }
 if ($code) { Get-Content C:\Windows\INF\setupapi.dev.log -Tail 250 }
 exit $code
