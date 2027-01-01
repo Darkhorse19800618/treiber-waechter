@@ -1,0 +1,45 @@
+name: Setup-Bild
+on:
+  push:
+    branches: [claude/project-thread-r9yp3m]
+    paths: ['.github/workflows/bild.yml']
+permissions:
+  contents: read
+jobs:
+  bauen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update -q && sudo apt-get install -yq nsis
+      - run: |
+          mkdir -p p/Programm p/setup && echo x | tee p/Programm/x p/setup/x
+          makensis -V2 -INPUTCHARSET UTF8 -DSEITE=$PWD/setup/seite.bmp -DVERSION=0.0.1 -DPAKET=$PWD/p -DICON=$PWD/src/TreiberWaechter.App/TreiberWaechter.ico -DZIEL=$PWD/s.exe setup/TreiberWaechter.nsi
+      - uses: actions/upload-artifact@v4
+        with: {name: s, path: s.exe, retention-days: 1}
+  bild:
+    needs: bauen
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v5
+        with: {name: s}
+      - shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          Add-Type 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr h,out R r);public struct R{public int l,t,r,b;}}'
+          $p = Start-Process .\s.exe -PassThru
+          Start-Sleep 6
+          function Bild($n) {
+            $p.Refresh(); $h = $p.MainWindowHandle
+            [void][W]::SetForegroundWindow($h); Start-Sleep 1
+            $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
+            $b = New-Object Drawing.Bitmap ($r.r-$r.l), ($r.b-$r.t)
+            $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.l, $r.t, 0, 0, $b.Size)
+            $m = New-Object IO.MemoryStream; $b.Save($m, 'Png')
+            $s = [Convert]::ToBase64String($m.ToArray())
+            for ($i=0; $i -lt $s.Length; $i+=4000) { Write-Host "BILD$n $($s.Substring($i, [Math]::Min(4000, $s.Length-$i)))" }
+          }
+          Bild 1
+          [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2
+          Bild 2
+          Stop-Process $p -Force
