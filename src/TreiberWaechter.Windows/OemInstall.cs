@@ -62,7 +62,7 @@ internal static class OemInstall
             return new(InstallResult.Fehlgeschlagen, $"Im {vendor}-Paket steht keine INF-Datei für dieses Gerät.", NotApplicable: true);
 
         if (BlocklistStore.Check(infs, log) is { } blocked)
-            return new(InstallResult.Fehlgeschlagen, blocked);
+            return InstallOutcome.Reject(blocked);
 
         var reboot = false;
         var installed = false;
@@ -82,8 +82,13 @@ internal static class OemInstall
         // (genauere Kennung oder neueres Datum). Ein neuer Versuch ändert daran nichts.
         return last == ErrorNoMoreItems
             ? new(InstallResult.Fehlgeschlagen, "Windows behält den installierten Treiber, weil er nach Windows-Rangfolge besser passt (genauere Kennung oder neueres Datum).", NotApplicable: true)
-            : new(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {last}.");
+            : PnpUtilFailure(last);
     }
+
+    /// <summary>Übersetzt den Fehlercode von pnputil. Lehnt Windows die Signatur ab, gilt das Paket als abgelehnt (N01).</summary>
+    public static InstallOutcome PnpUtilFailure(int code) => DriverSignatureErrors.IsSignatureError(code)
+        ? InstallOutcome.Reject($"Windows erkennt die digitale Signatur des Treibers nicht an (Code 0x{code:X8}).")
+        : new(InstallResult.Fehlgeschlagen, $"Windows konnte den Treiber nicht einrichten (pnputil-Code {code}).");
 
     /// <summary>PCI\VEN_1&amp;DEV_2&amp;SUBSYS_3&amp;REV_4, dann ohne REV, dann ohne SUBSYS.</summary>
     internal static IEnumerable<string> ShorterIds(string hardwareId)

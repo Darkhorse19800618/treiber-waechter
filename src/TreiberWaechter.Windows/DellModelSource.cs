@@ -35,6 +35,7 @@ public sealed class DellModelSource : IDriverSource, IDisposable
     public string Id => SourceId;
     public string DisplayName => "Dell (Katalog dieses Modells)";
     public int Rank => 1;
+    public bool IsPcManufacturer => true;
 
     private string CabPath => Path.Combine(_workRoot, "CatalogPC.cab");
 
@@ -122,7 +123,7 @@ public sealed class DellModelSource : IDriverSource, IDisposable
         if (!_packages.TryGetValue(offer.OfferId, out var package))
             return new(InstallResult.Fehlgeschlagen, "Das Paket steht nicht mehr im Dell-Katalog.");
         if (!DellCatalog.IsAllowedUrl(package.Url))
-            return new(InstallResult.Fehlgeschlagen, "Die Download-Adresse gehört nicht zu Dell.");
+            return InstallOutcome.Reject("Die Download-Adresse gehört nicht zu Dell.");
         if (!OemInstall.EnoughSpace(_workRoot, Math.Max(package.Size, 1) * 4))
             return new(InstallResult.Fehlgeschlagen, "Zu wenig freier Speicher auf dem Systemlaufwerk.");
 
@@ -131,21 +132,9 @@ public sealed class DellModelSource : IDriverSource, IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
-            using (var response = await _http.GetAsync(package.Url, HttpCompletionOption.ResponseHeadersRead, ct))
-            {
-                if ((int)response.StatusCode is >= 300 and < 400)
-                    throw new HttpRequestException("Der Dell-Server leitet um; das Paket wird nicht geladen.");
-                response.EnsureSuccessStatusCode();
-                await using var file = new FileStream(exe, FileMode.Create, FileAccess.Write);
-                await response.Content.CopyToAsync(file, ct);
-            }
-            string md5;
-            await using (var stream = File.OpenRead(exe))
-                md5 = Convert.ToHexStringLower(await MD5.HashDataAsync(stream, ct));
-            if (!md5.Equals(package.Md5, StringComparison.OrdinalIgnoreCase))
-                return new(InstallResult.Fehlgeschlagen, "Die Prüfsumme des Dell-Pakets stimmt nicht. Es wurde verworfen.");
+            await PackageDownload.FetchAsync(_http, package.Url, exe, package.Md5, ct);
             // MD5 allein ist schwach; entscheidend ist die gültige Dell-Signatur.
-            if (OemInstall.CheckSigner(exe, DellSigners) is { } bad) return new(InstallResult.Fehlgeschlagen, bad);
+            if (OemInstall.CheckSigner(exe, DellSigners) is { } bad) return InstallOutcome.Reject(bad);
 
             OemInstall.TryDelete(extractDir);
             Directory.CreateDirectory(extractDir);
@@ -154,6 +143,10 @@ public sealed class DellModelSource : IDriverSource, IDisposable
             if (code != 0) return new(InstallResult.Fehlgeschlagen, $"Entpacken des Dell-Pakets fehlgeschlagen (Code {code}). {text.Trim()}");
             OemInstall.ExpandInnerPackages(extractDir, _log);
             return OemInstall.InstallInfs(extractDir, offer.HardwareId, "Dell", _log);
+        }
+        catch (PackageRejectedException ex)
+        {
+            return InstallOutcome.Reject(ex.Message);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {

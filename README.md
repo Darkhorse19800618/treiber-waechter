@@ -47,6 +47,19 @@ vorher, verschwindet der Punkt wieder (Ereignis VSS 8193, `QueryFullProcessImage
 aus dem Windows-Protokoll. Der Ablauf „Sicherheitsnetz“ prüft das auf Windows 11 und spielt Sichern, Ersetzen und Zurückholen mit
 Testtreibern durch.
 
+Jede Installation steht vor dem Eingriff in `EngineState.Running`. Steht sie beim Start des Dienstes noch da (Stromausfall, Absturz),
+sieht er nach, was angekommen ist, und setzt ein gestörtes Gerät auf die Sicherung zurück.
+
+## Netzwerkdrucker
+
+`PrinterInventory` liest Netzwerkdrucker aus der Druckerliste von Windows. Sie erscheinen mit Treiberversion als „Nur Anzeige“ und werden
+nie aktualisiert, weil ein neuer Treiber im Treiberspeicher an einer bestehenden Warteschlange nichts ändert. USB-Drucker laufen wie andere Geräte.
+
+## Treiberquelle sperren
+
+Liefert eine Quelle wiederholt fehlerhafte Pakete, kommt ihre Kennung (`hersteller`, `hersteller-beta`, `lenovo`, `dell`, `hp`, `asus`, `wu`)
+in `pruefdienst/gesperrte-quellen.json`, zum Beispiel `["hp"]`. Der Ablauf „Problemliste“ verteilt das signiert, ohne neue Programmversion.
+
 ## Zusammenspiel mit Windows Update
 
 Der Treiber-Wächter merkt sich, welche Version er je Gerät installiert hat (`EngineState.InstalledDrivers`). Setzt Windows

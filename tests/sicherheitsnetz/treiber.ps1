@@ -39,6 +39,16 @@ $kaputt = "AddService=TWKaputt,2,Dienst`r`n[Dienst]`r`nServiceType=1`r`nStartTyp
 Paket v1 twtest 'ROOT\TWTEST' '06/02/2026' '1.0.0.0' $ohne
 Paket v2 twtest 'ROOT\TWTEST' '06/03/2026' '2.0.0.0' $ohne
 Paket v3 twtest 'ROOT\TWTEST' '06/04/2026' '3.0.0.0' $kaputt
+Paket unsigniert twunsig 'ROOT\TWTEST' '06/05/2026' '4.0.0.0' $ohne
+Remove-Item "$ordner\unsigniert\twunsig.cat"
+# Nach dem Signieren verändert: Die Prüfsumme im Katalog passt nicht mehr zur INF.
+Paket veraendert twver 'ROOT\TWTEST' '06/06/2026' '5.0.0.0' $ohne
+Add-Content "$ordner\veraendert\twver.inf" '; nachtraeglich geaendert'
+# Netzwerkdrucker und ein virtueller Drucker, der nicht erscheinen darf
+Add-PrinterDriver -Name 'Generic / Text Only' -ErrorAction Continue
+Add-PrinterPort -Name 'IP_192.0.2.10' -PrinterHostAddress '192.0.2.10' -ErrorAction Continue
+Add-Printer -Name 'Testdrucker im Netz' -DriverName 'Generic / Text Only' -PortName 'IP_192.0.2.10' -ErrorAction Continue
+Get-Printer -ErrorAction Continue | Format-Table Name, DriverName, PortName | Out-String | Write-Host
 Paket fremd twfremd 'ROOT\TWINBOX' '06/16/2026' '99.0.0.0' $ohne
 
 dotnet run --project tests/sicherheitsnetz/Programm -c Release -- $ordner "$env:RUNNER_TEMP\sn"

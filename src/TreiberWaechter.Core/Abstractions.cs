@@ -13,6 +13,8 @@ public interface IDriverSource
     string DisplayName { get; }
     /// <summary>1 = höchster Rang.</summary>
     int Rank { get; }
+    /// <summary>Katalog des PC-Herstellers für genau dieses Modell (Lenovo, Dell, HP, ASUS).</summary>
+    bool IsPcManufacturer => false;
     Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct);
     /// <summary>Lädt, prüft und installiert ein Angebot (F05, F06, F08).</summary>
     Task<InstallOutcome> InstallAsync(DriverOffer offer, CancellationToken ct);

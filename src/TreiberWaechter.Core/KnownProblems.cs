@@ -49,6 +49,8 @@ public sealed record KnownProblemList
     public int SchemaVersion { get; init; } = 1;
     public DateTime CreatedUtc { get; init; }
     public List<KnownProblem> Problems { get; init; } = [];
+    /// <summary>Kennungen gesperrter Treiberquellen, z. B. "hp", wenn eine Quelle wiederholt fehlerhafte Pakete liefert.</summary>
+    public List<string> BlockedSources { get; init; } = [];
 }
 
 /// <summary>Kurzfassung für die Oberfläche. Nur einfache Felder, damit sich zwei Stände vergleichen lassen.</summary>
@@ -63,6 +65,8 @@ public interface IKnownProblemSource
 {
     /// <param name="online">false = nur die zuletzt geladene Liste, ohne Netzzugriff.</param>
     Task<IReadOnlyList<KnownProblem>> LoadAsync(bool online, CancellationToken ct);
+    /// <summary>Gesperrte Treiberquellen laut der zuletzt geladenen Liste.</summary>
+    IReadOnlyCollection<string> BlockedSources => [];
 }
 
 public static class KnownProblemConfig
@@ -111,6 +115,8 @@ public static class KnownProblemSignature
 /// <summary>Lädt die signierte Problemliste und behält die letzte gültige Fassung für Zeiten ohne Netz.</summary>
 public sealed class KnownProblemStore(string cachePath, int osBuild, Func<CancellationToken, Task<string>> download, string publicKeyPem, Action<string>? log = null) : IKnownProblemSource
 {
+    public IReadOnlyCollection<string> BlockedSources { get; private set; } = [];
+
     public async Task<IReadOnlyList<KnownProblem>> LoadAsync(bool online, CancellationToken ct)
     {
         var list = ReadCache();
@@ -133,6 +139,7 @@ public sealed class KnownProblemStore(string cachePath, int osBuild, Func<Cancel
                 log?.Invoke($"Liste bekannter Probleme nicht erneuert ({ex.Message}), nutze die zuletzt geladene.");
             }
         }
+        BlockedSources = list?.BlockedSources ?? [];
         return list?.Problems.Where(p => p.AffectsWindows(osBuild)).ToList() ?? [];
     }
 

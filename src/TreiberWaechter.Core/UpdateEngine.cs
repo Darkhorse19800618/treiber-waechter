@@ -132,7 +132,7 @@ public sealed class UpdateEngine
     }
 
     private static readonly HistoryKind[] RunResultKinds =
-        [HistoryKind.Installiert, HistoryKind.NeustartNoetig, HistoryKind.Fehlgeschlagen, HistoryKind.Zurueckgesetzt, HistoryKind.Hinweis];
+        [HistoryKind.Installiert, HistoryKind.NeustartNoetig, HistoryKind.Fehlgeschlagen, HistoryKind.Abgelehnt, HistoryKind.Zurueckgesetzt, HistoryKind.Hinweis];
 
     private void RecordRun(HistoryEntry? lastBefore, bool manual, string summary)
     {
@@ -164,20 +164,32 @@ public sealed class UpdateEngine
         Activity("Geräte werden erkannt …");
         var devices = await _inventory.GetDevicesAsync(ct);
 
+        // Vor der Suche, weil die Liste auch gesperrte Quellen nennt.
+        await LoadProblemsAsync(ct);
         var offers = new List<DriverOffer>();
+        _searched.Clear();
         var sourceIndex = 0;
         foreach (var source in _sources)
         {
             // Suchen: 5 bis 45 %, Installieren: 45 bis 100 %.
             _progress = 5 + 40 * sourceIndex++ / Math.Max(1, _sources.Count);
+            if (KnownProblems?.BlockedSources.Contains(source.Id, StringComparer.OrdinalIgnoreCase) == true)
+            {
+                _searched.Add($"{source.DisplayName}: zurzeit gesperrt");
+                continue;
+            }
             Activity($"Suche bei {source.DisplayName} … (kann einige Minuten dauern)");
             try
             {
-                offers.AddRange(await source.SearchAsync(devices, ct));
+                var found = await source.SearchAsync(devices, ct);
+                offers.AddRange(found);
+                // Der Katalog eines anderen PC-Herstellers wurde gar nicht gefragt und soll nicht im Verlauf stehen.
+                if (found.Count > 0 || !source.IsPcManufacturer) _searched.Add($"{source.DisplayName}: {found.Count} passende Einträge");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _log($"{source.DisplayName}: FEHLER, {ex.Message}");
+                _searched.Add($"{source.DisplayName}: nicht erreichbar");
                 _history.Add(new HistoryEntry
                 {
                     Kind = HistoryKind.Hinweis,
@@ -187,7 +199,6 @@ public sealed class UpdateEngine
             }
         }
 
-        await LoadProblemsAsync(ct);
         // Ein Paket gilt oft für mehrere Geräte und wird für alle auf einmal eingerichtet. Deshalb zählt ein Problem für das ganze Angebot.
         var offerProblems = new Dictionary<string, ProblemNotice>(StringComparer.OrdinalIgnoreCase);
         foreach (var o in offers)
@@ -214,6 +225,8 @@ public sealed class UpdateEngine
         {
             // Beta-Treiber gibt es nur für Geräte, bei denen der Nutzer sie erlaubt hat (F18).
             var allowed = offers.Where(o => !o.IsBeta || settings.IsBetaAllowed(device.InstanceId)).ToList();
+            if (settings.PreferPcManufacturer && allowed.Any(o => IsFromPcManufacturer(o) && device.Matches(o.HardwareId)))
+                allowed = allowed.Where(o => o.IsBeta || IsFromPcManufacturer(o)).ToList();
             var usable = allowed.Where(o => !settings.IsOfferExcluded(device.InstanceId, o)).ToList();
             var gaveUp = usable.Where(o => GaveUp(state, device, o)).ToList();
             var candidates = usable.Except(gaveUp).ToList();
@@ -441,6 +454,8 @@ public sealed class UpdateEngine
         Activity($"{Step()}Installiere {offer.Title} … (der Bildschirm kann kurz flackern)");
         Progress(0.3);
         _log($"Installiere {offer.Title} für {device.Name} ({oldVersion} -> {offer.DriverVersion})");
+        // Vor dem Eingriff festhalten: Nach einem Stromausfall weiß der Dienst sonst weder von der Installation noch von der Sicherung.
+        _state.Update(s => s with { Running = new RunningInstall(Pending(device, offer, backup), backup) });
         InstallOutcome outcome;
         try
         {
@@ -461,7 +476,12 @@ public sealed class UpdateEngine
             // Behält Windows nur den besser passenden Treiber, ist nichts kaputt und nichts zu tun: kein roter Fehler.
             _history.Add(outcome.NotApplicable
                 ? Entry(HistoryKind.Hinweis, device, offer, $"Nicht nötig: {outcome.Message} Der bisherige Treiber bleibt aktiv, es gibt nichts zu tun.")
-                : Entry(HistoryKind.Fehlgeschlagen, device, offer, $"Installation fehlgeschlagen: {outcome.Message} Der bisherige Treiber bleibt aktiv."));
+                : outcome.Rejected
+                ? Entry(HistoryKind.Abgelehnt, device, offer, $"Paket abgelehnt: {outcome.Message} Der bisherige Treiber bleibt aktiv, es gibt nichts zu tun.")
+                : Entry(HistoryKind.Fehlgeschlagen, device, offer, $"Installation fehlgeschlagen: {outcome.Message} Der bisherige Treiber bleibt aktiv. " +
+                    (GaveUp(State, device, offer)
+                        ? "Diese Version wird nicht weiter versucht; spätere Versionen kommen wieder von selbst."
+                        : "Du musst nichts tun, der nächste Versuch folgt bei der nächsten Prüfung.")));
             // Auch nach einem Fehlschlag sicherstellen, dass das Gerät noch läuft.
             var now = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, device.InstanceId));
             if (backup is not null && !device.HasProblem && now is { HasProblem: true })
@@ -471,6 +491,7 @@ public sealed class UpdateEngine
                     ? "Das Gerät lief nach dem Fehlschlag nicht mehr; der vorherige Treiber wurde wiederhergestellt."
                     : $"Das Gerät läuft nach dem Fehlschlag nicht mehr und das Zurücksetzen schlug fehl: {message}"));
             }
+            _state.Update(s => s with { Running = null });
             DeleteUnusedBackup(backup);
             return false;
         }
@@ -490,7 +511,7 @@ public sealed class UpdateEngine
         var pending = Pending(device, offer, backup);
         if (outcome.Result == InstallResult.NeustartNoetig)
         {
-            _state.Update(s => s with { PendingVerifications = [.. s.PendingVerifications, pending] });
+            _state.Update(s => s with { PendingVerifications = [.. s.PendingVerifications, pending], Running = null });
             _history.Add(Entry(HistoryKind.NeustartNoetig, device, offer,
                 "Installiert. Wirksam nach dem nächsten Neustart; danach wird das Gerät geprüft. Der Neustart wird nicht erzwungen."));
             return true;
@@ -499,7 +520,48 @@ public sealed class UpdateEngine
         Activity($"{Step()}Prüfe {device.Name} …");
         Progress(0.85);
         await Task.Delay(_verifyDelay, _time, ct);
-        return await VerifyAsync(pending, ct);
+        var verified = await VerifyAsync(pending, ct);
+        _state.Update(s => s with { Running = null });
+        return verified;
+    }
+
+    /// <summary>
+    /// Eine Installation wurde durch Stromausfall, Absturz oder Herunterfahren unterbrochen (N05): nachsehen, was davon
+    /// angekommen ist, und das Gerät bei einem Fehler auf den gesicherten Treiber zurücksetzen.
+    /// </summary>
+    private async Task RecoverInterruptedAsync(CancellationToken ct)
+    {
+        if (State.Running is not { } running) return;
+        var check = running.Check;
+        var device = (await _inventory.GetDevicesAsync(ct)).FirstOrDefault(d => Same(d.InstanceId, check.InstanceId));
+        var unchanged = device is not null && DriverConflicts.SameVersion(device.Driver?.Version, check.OldVersion);
+        if (unchanged && !(check.WasWorkingBefore && device!.HasProblem))
+        {
+            _history.Add(new HistoryEntry
+            {
+                Time = _time.GetUtcNow().UtcDateTime,
+                Kind = HistoryKind.Hinweis,
+                DeviceName = check.DeviceName,
+                InstanceId = check.InstanceId,
+                OldVersion = check.OldVersion,
+                NewVersion = check.NewVersion,
+                Source = SourceName(check.OfferKey),
+                Message = "Die Installation wurde unterbrochen, zum Beispiel durch einen Stromausfall. Der bisherige Treiber ist unverändert aktiv, es gibt nichts zu tun.",
+            });
+            if (State.Backups.All(b => b.BackupId != running.Backup?.BackupId)) DeleteUnusedBackup(running.Backup);
+        }
+        else
+        {
+            if (running.Backup is { } backup && State.Backups.All(b => b.BackupId != backup.BackupId))
+                AddBackup(backup with
+                {
+                    ReplacedByOfferKey = check.OfferKey,
+                    ReplacedByVersion = check.NewVersion,
+                    ReplacedByInfName = unchanged ? null : device?.Driver?.InfName,
+                });
+            await VerifyAsync(check, ct);
+        }
+        _state.Update(s => s with { Running = null });
     }
 
     /// <summary>
@@ -608,6 +670,9 @@ public sealed class UpdateEngine
         await _gate.WaitAsync(ct);
         try
         {
+            var interrupted = State.Running is not null;
+            await RecoverInterruptedAsync(ct);
+            if (interrupted) await RefreshDevicesAsync(ct, ownChanges: true);
             var pending = State.PendingVerifications;
             if (pending.Count == 0) return;
             if (!WasRebootedSince(pending.Min(p => p.InstalledAt))) return;
@@ -647,6 +712,8 @@ public sealed class UpdateEngine
             if (ok)
             {
                 ForgetInstalled(backup.InstanceId);
+                // Die Kontrolle nach dem Neustart gälte einer Version, die gar nicht mehr installiert ist.
+                _state.Update(s => s with { PendingVerifications = s.PendingVerifications.Where(p => !Same(p.InstanceId, backup.InstanceId)).ToList() });
                 if (backup.ReplacedByOfferKey is { } key && current is not null)
                     ExcludeOffer(current, key, backup.ReplacedByVersion, "Vom Nutzer zurückgesetzt.");
                 if (backup.ReplacedByInfName is { } newInf && !Same(newInf, Path.GetFileName(backup.InfPath)))
@@ -1122,6 +1189,8 @@ public sealed class UpdateEngine
     }
 
     private bool _lastNotApplicable;
+    // Je Quelle ein kurzer Satz für den Verlaufseintrag der Prüfung (N12).
+    private readonly List<string> _searched = [];
 
     private string Finish(string result, bool markChecked)
     {
@@ -1130,6 +1199,13 @@ public sealed class UpdateEngine
             LastCheckUtc = markChecked ? _time.GetUtcNow().UtcDateTime : s.LastCheckUtc,
             LastCheckResult = result,
         });
+        if (markChecked)
+            _history.Add(new HistoryEntry
+            {
+                Time = _time.GetUtcNow().UtcDateTime,
+                Kind = HistoryKind.Geprueft,
+                Message = $"{result} Gesucht bei: {string.Join("; ", _searched)}.",
+            });
         _log(result);
         return result;
     }
@@ -1155,6 +1231,8 @@ public sealed class UpdateEngine
         Version = d.Driver?.Version,
         DriverDate = d.Driver?.Date,
         Provider = d.Driver?.Provider,
+        HardwareId = d.HardwareIds.FirstOrDefault(),
+        IsSigned = d.Driver?.IsSigned,
         InstalledProblem = ProblemOf(d, d.Driver?.Version),
         BetaAllowed = settings.IsBetaAllowed(d.InstanceId),
         OfferIsBeta = decision is { Kind: not DecisionKind.Uebersprungen } && offer?.IsBeta == true,
@@ -1163,7 +1241,7 @@ public sealed class UpdateEngine
         OfferTitle = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.Title,
         OfferVersion = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.DriverVersion,
         OfferDate = decision?.Kind == DecisionKind.Uebersprungen ? null : offer?.DriverDate,
-        Note = decision?.Kind == DecisionKind.Uebersprungen || decision is null ? (d.HasProblem ? ProblemCodes.Describe(d.ProblemCode) : null) : decision.Reason,
+        Note = decision?.Kind == DecisionKind.Uebersprungen || decision is null ? (d.DisplayOnly ? NetworkPrinters.Note : d.HasProblem ? ProblemCodes.Describe(d.ProblemCode) : null) : decision.Reason,
     };
 
     private HistoryEntry Entry(HistoryKind kind, DeviceInfo device, DriverOffer offer, string message) => new()
@@ -1183,6 +1261,8 @@ public sealed class UpdateEngine
         var id = offerKey.Split(':', 2)[0];
         return _sources.FirstOrDefault(s => s.Id == id)?.DisplayName ?? id;
     }
+
+    private bool IsFromPcManufacturer(DriverOffer offer) => _sources.Any(s => s.IsPcManufacturer && s.Id == offer.SourceId);
 
     private int RankOf(string sourceId) => _sources.FirstOrDefault(s => s.Id == sourceId)?.Rank ?? int.MaxValue;
 

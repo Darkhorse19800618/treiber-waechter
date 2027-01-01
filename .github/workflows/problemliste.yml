@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "pruefdienst/probleme.json"
+      - "pruefdienst/gesperrte-quellen.json"
       - ".github/workflows/problemliste.yml"
   workflow_dispatch:
 

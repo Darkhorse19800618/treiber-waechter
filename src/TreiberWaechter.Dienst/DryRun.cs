@@ -50,7 +50,7 @@ internal static class DryRun
                 (h.Contains("VID_", StringComparison.OrdinalIgnoreCase) || h.Contains("VID&", StringComparison.OrdinalIgnoreCase)));
             var idFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Treiber-Waechter-Geraetekennungen.txt");
             var idLines = devices
-                .Where(d => d.Driver?.Provider is not { } p || !p.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) || IsPeripheral(d))
+                .Where(d => !d.DisplayOnly).Where(d => d.Driver?.Provider is not { } p || !p.Contains("Microsoft", StringComparison.OrdinalIgnoreCase) || IsPeripheral(d))
                 .OrderBy(d => d.DeviceClass)
                 .Select(d => $"{d.DeviceClass}\t{d.Driver?.Version ?? "-"}\t{string.Join(" | ", d.HardwareIds.Take(3))}" +
                              (d.Driver?.MatchedHardwareId is { Length: > 0 } m ? $"\tzugeordnet über {m}" : ""));

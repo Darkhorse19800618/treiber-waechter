@@ -38,6 +38,11 @@ public sealed record Settings
     /// <summary>Bei getakteten Verbindungen nicht suchen oder laden (N08).</summary>
     public bool PauseOnMeteredConnection { get; init; } = true;
 
+    /// <summary>
+    /// Bietet der PC-Hersteller für ein Gerät einen Treiber an, gilt nur dieser (Abschnitt 6: angepasste Treiber für Notebooks).
+    /// </summary>
+    public bool PreferPcManufacturer { get; init; }
+
     /// <summary>Der Treiber-Wächter hält sich selbst aktuell (F20).</summary>
     public bool AutoUpdateProgram { get; init; } = true;
 

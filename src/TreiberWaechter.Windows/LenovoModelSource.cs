@@ -35,6 +35,7 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
     public string Id => SourceId;
     public string DisplayName => "Lenovo (Katalog dieses Modells)";
     public int Rank => 1;
+    public bool IsPcManufacturer => true;
 
     public async Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct)
     {
@@ -131,14 +132,14 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
         if (package.ExtractArguments is null)
             return new(InstallResult.Fehlgeschlagen, "Dieses Lenovo-Paket lässt sich nicht nur entpacken; es wird nicht ausgeführt.");
         if (!LenovoCatalog.IsAllowedUrl(package.InstallerUrl))
-            return new(InstallResult.Fehlgeschlagen, "Die Download-Adresse gehört nicht zu Lenovo.");
+            return InstallOutcome.Reject("Die Download-Adresse gehört nicht zu Lenovo.");
 
         var extractDir = Path.Combine(_workRoot, "Entpackt", package.Id);
         string? exe = null;
         try
         {
             exe = await DownloadAsync(package, ct);
-            if (OemInstall.CheckSigner(exe, "Lenovo") is { } bad) return new(InstallResult.Fehlgeschlagen, bad);
+            if (OemInstall.CheckSigner(exe, "Lenovo") is { } bad) return InstallOutcome.Reject(bad);
 
             TryDelete(extractDir);
             Directory.CreateDirectory(extractDir);
@@ -148,6 +149,10 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
 
             OemInstall.ExpandInnerPackages(extractDir, _log);
             return OemInstall.InstallInfs(extractDir, offer.HardwareId, "Lenovo", _log);
+        }
+        catch (PackageRejectedException ex)
+        {
+            return InstallOutcome.Reject(ex.Message);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
@@ -160,30 +165,8 @@ public sealed class LenovoModelSource : IDriverSource, IDisposable
         }
     }
 
-    private async Task<string> DownloadAsync(LenovoPackage package, CancellationToken ct)
-    {
-        var dir = Path.Combine(_workRoot, "Downloads");
-        Directory.CreateDirectory(dir);
-        var target = Path.Combine(dir, package.InstallerName);
-        using (var response = await _http.GetAsync(package.InstallerUrl, HttpCompletionOption.ResponseHeadersRead, ct))
-        {
-            if ((int)response.StatusCode is >= 300 and < 400)
-                throw new HttpRequestException("Der Lenovo-Server leitet um; das Paket wird nicht geladen.");
-            response.EnsureSuccessStatusCode();
-            await using var file = new FileStream(target, FileMode.Create, FileAccess.Write);
-            await using var body = await response.Content.ReadAsStreamAsync(ct);
-            await body.CopyToAsync(file, ct);
-        }
-        string hash;
-        await using (var stream = File.OpenRead(target))
-            hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
-        if (!hash.Equals(package.InstallerSha256, StringComparison.OrdinalIgnoreCase))
-        {
-            File.Delete(target);
-            throw new InvalidDataException("Die Prüfsumme des Lenovo-Pakets stimmt nicht. Es wurde verworfen.");
-        }
-        return target;
-    }
+    private Task<string> DownloadAsync(LenovoPackage package, CancellationToken ct) =>
+        PackageDownload.FetchAsync(_http, package.InstallerUrl, Path.Combine(_workRoot, "Downloads", package.InstallerName), package.InstallerSha256, ct);
 
     private static void TryDelete(string dir)
     {

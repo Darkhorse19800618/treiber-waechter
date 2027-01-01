@@ -35,6 +35,7 @@ public sealed class AsusModelSource : IDriverSource, IDisposable
     public string Id => SourceId;
     public string DisplayName => "ASUS (Treiberliste dieses Modells)";
     public int Rank => 1;
+    public bool IsPcManufacturer => true;
 
     public async Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct)
     {
@@ -90,6 +91,10 @@ public sealed class AsusModelSource : IDriverSource, IDisposable
             if (await FetchAsync(package, extractDir, ct) is { } problem) return new(InstallResult.Fehlgeschlagen, problem);
             return OemInstall.InstallInfs(extractDir, offer.HardwareId, "ASUS", _log);
         }
+        catch (PackageRejectedException ex)
+        {
+            return InstallOutcome.Reject(ex.Message);
+        }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             return new(InstallResult.Fehlgeschlagen, ex.Message);
@@ -103,25 +108,15 @@ public sealed class AsusModelSource : IDriverSource, IDisposable
     /// <summary>Lädt, prüft und entpackt ein Paket. Liefert den Grund, falls es nicht verwendet werden darf.</summary>
     public async Task<string?> FetchAsync(AsusPackage package, string extractDir, CancellationToken ct)
     {
-        if (!AsusCatalog.IsAllowedUrl(package.Url)) return "Die Download-Adresse gehört nicht zu ASUS.";
+        if (!AsusCatalog.IsAllowedUrl(package.Url)) throw new PackageRejectedException("Die Download-Adresse gehört nicht zu ASUS.");
         var exe = Path.Combine(_workRoot, "Downloads", package.Sha256 + ".exe");
         var archive = Path.ChangeExtension(exe, ".7z");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
-            using (var response = await _http.GetAsync(package.Url, HttpCompletionOption.ResponseHeadersRead, ct))
-            {
-                if ((int)response.StatusCode is >= 300 and < 400) return "Der ASUS-Server leitet um; das Paket wird nicht geladen.";
-                response.EnsureSuccessStatusCode();
-                if (!OemInstall.EnoughSpace(_workRoot, (response.Content.Headers.ContentLength ?? 1) * 6)) return "Zu wenig freier Speicher auf dem Systemlaufwerk.";
-                await using var file = new FileStream(exe, FileMode.Create, FileAccess.Write);
-                await response.Content.CopyToAsync(file, ct);
-            }
-            string sha;
-            await using (var stream = File.OpenRead(exe))
-                sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
-            if (!sha.Equals(package.Sha256, StringComparison.OrdinalIgnoreCase)) return "Die Prüfsumme des ASUS-Pakets stimmt nicht. Es wurde verworfen.";
-            if (OemInstall.CheckSigner(exe, "ASUSTeK COMPUTER INC.") is { } bad) return bad;
+            await PackageDownload.FetchAsync(_http, package.Url, exe, package.Sha256, ct);
+            if (!OemInstall.EnoughSpace(_workRoot, new FileInfo(exe).Length * 6)) return "Zu wenig freier Speicher auf dem Systemlaufwerk.";
+            if (OemInstall.CheckSigner(exe, "ASUSTeK COMPUTER INC.") is { } bad) throw new PackageRejectedException(bad);
 
             await using (var stream = File.OpenRead(exe))
             {

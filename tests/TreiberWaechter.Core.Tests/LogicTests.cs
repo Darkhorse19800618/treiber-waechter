@@ -133,6 +133,12 @@ public class UpdatePlannerTests
         Assert.Equal(DecisionKind.FreigabeNoetig,
             UpdatePlanner.Decide(Device(), Offer(), new Settings { Mode = UpdateMode.NachFreigabe }, Now, NoApprovals).Kind);
 
+    [Theory]
+    [InlineData(UpdateMode.NachFreigabe, DecisionKind.FreigabeNoetig)]
+    [InlineData(UpdateMode.NurMelden, DecisionKind.NurMelden)]
+    public void Modes_without_automatic_install_report_new_drivers_at_once(UpdateMode mode, DecisionKind expected) =>
+        Assert.Equal(expected, UpdatePlanner.Decide(Device(), Offer(daysOld: 0), new Settings { Mode = mode }, Now, NoApprovals).Kind);
+
     [Fact]
     public void Per_class_mode_overrides_default()
     {

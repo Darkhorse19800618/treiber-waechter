@@ -17,9 +17,12 @@ public sealed record DeviceInfo
 
     public bool HasProblem => ProblemCode != 0;
 
-    public bool Matches(string hardwareId) =>
+    /// <summary>Wird erkannt und angezeigt, aber nie aktualisiert (Netzwerkdrucker, siehe NetworkPrinters).</summary>
+    public bool DisplayOnly { get; init; }
+
+    public bool Matches(string hardwareId) => !DisplayOnly && (
         HardwareIds.Any(h => string.Equals(h, hardwareId, StringComparison.OrdinalIgnoreCase)) ||
-        CompatibleIds.Any(h => string.Equals(h, hardwareId, StringComparison.OrdinalIgnoreCase));
+        CompatibleIds.Any(h => string.Equals(h, hardwareId, StringComparison.OrdinalIgnoreCase)));
 }
 
 /// <summary>Der aktuell installierte Treiber eines Geräts.</summary>
@@ -97,6 +100,8 @@ public enum DeviceState
     Konflikt,
     /// <summary>Update gefunden, zu dem ein Problem bekannt ist.</summary>
     BekanntesProblem,
+    /// <summary>Gerät wird angezeigt, aber nicht vom Treiber-Wächter aktualisiert (Netzwerkdrucker).</summary>
+    NurAnzeige,
 }
 
 public enum InstallResult
@@ -107,7 +112,11 @@ public enum InstallResult
 }
 
 /// <param name="NotApplicable">Das Paket enthält für dieses Gerät gar keinen Treiber; ein neuer Versuch ist sinnlos.</param>
-public sealed record InstallOutcome(InstallResult Result, string Message, bool NotApplicable = false);
+/// <param name="Rejected">Das Paket hat eine Prüfung nicht bestanden (Signatur, Prüfsumme, Sperrliste, Adresse) und wurde nicht installiert.</param>
+public sealed record InstallOutcome(InstallResult Result, string Message, bool NotApplicable = false, bool Rejected = false)
+{
+    public static InstallOutcome Reject(string reason) => new(InstallResult.Fehlgeschlagen, reason, Rejected: true);
+}
 
 /// <summary>Gesicherter Treiberstand eines Geräts vor einer Installation.</summary>
 public sealed record BackupRecord
@@ -127,6 +136,9 @@ public sealed record BackupRecord
     /// <summary>INF-Name des neuen Treibers im Treiberspeicher, falls bekannt.</summary>
     public string? ReplacedByInfName { get; init; }
 }
+
+/// <summary>Eine gerade laufende Installation. Steht sie beim Start des Dienstes noch da, wurde sie unterbrochen (Stromausfall, Absturz).</summary>
+public sealed record RunningInstall(PendingVerification Check, BackupRecord? Backup);
 
 /// <summary>Eine Kontrolle, die nach einem Neustart nachgeholt werden muss.</summary>
 public sealed record PendingVerification

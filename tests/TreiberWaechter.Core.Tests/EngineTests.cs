@@ -36,9 +36,15 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
         return ThrowOnSearch ? throw new InvalidOperationException("Dienst nicht erreichbar") : Task.FromResult<IReadOnlyList<DriverOffer>>(Offers.ToList());
     }
 
+    public bool IsPcManufacturer => false;
+    /// <summary>Was während der Installation passiert (z. B. Stromausfall).</summary>
+    public Action? OnInstall { get; set; }
+    public bool Rejected { get; set; }
+
     public Task<InstallOutcome> InstallAsync(DriverOffer offer, CancellationToken ct)
     {
         Installed.Add(offer);
+        OnInstall?.Invoke();
         if (NextResult != InstallResult.Fehlgeschlagen && !KeepOldDriver)
         {
             var ids = UpdatesAllDevicesOfPackage ? Offers.Where(o => o.OfferId == offer.OfferId).Select(o => o.HardwareId).ToList() : [offer.HardwareId];
@@ -53,7 +59,7 @@ internal sealed class FakeSource(FakeInventory inventory) : IDriverSource
                 };
             }
         }
-        return Task.FromResult(new InstallOutcome(NextResult, NextResult.ToString(), NotApplicable));
+        return Task.FromResult(new InstallOutcome(NextResult, NextResult.ToString(), NotApplicable, Rejected));
     }
 }
 
@@ -161,6 +167,125 @@ public sealed class EngineTests : IDisposable
         Assert.Equal("oem99.inf", backup.ReplacedByInfName);
         Assert.Equal(Now.UtcDateTime, _state.Load().LastCheckUtc);
         Assert.Equal("1 installiert.", result);
+    }
+
+    private sealed class PcSource(params DriverOffer[] offers) : IDriverSource
+    {
+        public string Id => "lenovo";
+        public string DisplayName => "Lenovo";
+        public int Rank => 1;
+        public bool IsPcManufacturer => true;
+        public Task<IReadOnlyList<DriverOffer>> SearchAsync(IReadOnlyList<DeviceInfo> devices, CancellationToken ct) => Task.FromResult<IReadOnlyList<DriverOffer>>(offers);
+        public Task<InstallOutcome> InstallAsync(DriverOffer offer, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    private sealed class Blocked(params string[] sources) : IKnownProblemSource
+    {
+        public Task<IReadOnlyList<KnownProblem>> LoadAsync(bool online, CancellationToken ct) => Task.FromResult<IReadOnlyList<KnownProblem>>([]);
+        public IReadOnlyCollection<string> BlockedSources => sources;
+    }
+
+    private UpdateEngine NewEngine(IEnumerable<IDriverSource> sources, IKnownProblemSource? problems = null) =>
+        new(_inventory, sources, _backup, _conditions, _settings, _state, _history, _time, TimeSpan.Zero) { KnownProblems = problems };
+
+    [Fact]
+    public async Task Every_check_is_in_the_history_with_its_sources()
+    {
+        _source.Offers.Clear();
+        await Cycle();
+        var e = Assert.Single(History, h => h.Kind == HistoryKind.Geprueft);
+        Assert.Contains("Windows Update: 0", e.Message);
+        Assert.Empty(_engine.Status.LastRun!.Items);
+    }
+
+    [Fact]
+    public async Task Blocked_source_is_not_used()
+    {
+        await NewEngine([_source], new Blocked("wu")).RunCycleAsync(false, CancellationToken.None);
+        Assert.Empty(_source.Installed);
+        Assert.Contains("gesperrt", Assert.Single(History, h => h.Kind == HistoryKind.Geprueft).Message);
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task Pc_manufacturer_wins_only_if_the_user_wants_it(bool prefer, int installed)
+    {
+        // Der PC-Hersteller hat für das Gerät nur den schon installierten Stand.
+        _settings.Save(new Settings { PreferPcManufacturer = prefer });
+        var pc = new PcSource(_source.Offers[0] with { SourceId = "lenovo", DriverVersion = "1.0.0.0", DriverDate = new DateTime(2025, 1, 1) });
+        await NewEngine([_source, pc]).RunCycleAsync(false, CancellationToken.None);
+        Assert.Equal(installed, _source.Installed.Count);
+    }
+
+    [Fact]
+    public async Task Rejected_package_is_named_as_such()
+    {
+        _source.NextResult = InstallResult.Fehlgeschlagen;
+        _source.Rejected = true;
+        await Cycle();
+        Assert.Single(History, h => h.Kind == HistoryKind.Abgelehnt);
+        Assert.DoesNotContain(History, h => h.Kind == HistoryKind.Fehlgeschlagen);
+        Assert.Null(_state.Load().Running);
+    }
+
+    /// <summary>Stromausfall während der Installation, danach startet der Dienst neu.</summary>
+    private async Task PowerLoss(Action? effect)
+    {
+        _source.NextResult = InstallResult.Fehlgeschlagen;
+        _source.OnInstall = () => { effect?.Invoke(); throw new OperationCanceledException(); };
+        await Assert.ThrowsAsync<OperationCanceledException>(Cycle);
+        Assert.NotNull(new JsonFileStore<EngineState>(_state.Path, () => new EngineState()).Load().Running);
+        await NewEngine([_source]).VerifyPendingAsync(CancellationToken.None);
+        Assert.Null(_state.Load().Running);
+    }
+
+    [Fact]
+    public async Task Interrupted_install_with_broken_device_is_rolled_back()
+    {
+        await PowerLoss(() => _inventory.Devices[0] = _inventory.Devices[0] with { ProblemCode = 10, Driver = new InstalledDriver { Version = "2.0.0.0", IsSigned = true, InfName = "oem99.inf" } });
+        Assert.Equal("1.0.0.0", Assert.Single(_backup.Restored).Version);
+        Assert.Equal("1.0.0.0", _inventory.Devices[0].Driver!.Version);
+        Assert.Single(History, h => h.Kind == HistoryKind.Zurueckgesetzt);
+    }
+
+    [Fact]
+    public async Task Interrupted_install_that_changed_nothing_is_only_noted_and_tried_again()
+    {
+        await PowerLoss(null);
+        Assert.Empty(_backup.Restored);
+        Assert.Single(_backup.Deleted);
+        Assert.Contains("unterbrochen", Assert.Single(History, h => h.Kind == HistoryKind.Hinweis).Message);
+        _source.OnInstall = null;
+        _source.NextResult = InstallResult.Installiert;
+        await Cycle();
+        Assert.Equal("2.0.0.0", _inventory.Devices[0].Driver!.Version);
+    }
+
+    [Fact]
+    public async Task Interrupted_install_that_finished_keeps_its_backup()
+    {
+        await PowerLoss(() => SetDriver("2.0.0.0"));
+        Assert.Equal("U1", Assert.Single(_state.Load().Backups).ReplacedByOfferKey!.Split(':')[1]);
+        Assert.Single(History, h => h.Kind == HistoryKind.Installiert);
+    }
+
+    [Fact]
+    public async Task Rollback_before_the_reboot_cancels_the_pending_check()
+    {
+        _source.NextResult = InstallResult.NeustartNoetig;
+        await Cycle();
+        await _engine.RollbackAsync(_state.Load().Backups[0].BackupId, CancellationToken.None);
+        Assert.Empty(_state.Load().PendingVerifications);
+    }
+
+    [Fact]
+    public async Task Network_printer_is_shown_but_never_updated()
+    {
+        _inventory.Devices[0] = _inventory.Devices[0] with { DisplayOnly = true };
+        await Cycle();
+        Assert.Empty(_source.Installed);
+        Assert.Equal(DeviceState.NurAnzeige, _engine.Status.Devices.Single().State);
     }
 
     [Fact]

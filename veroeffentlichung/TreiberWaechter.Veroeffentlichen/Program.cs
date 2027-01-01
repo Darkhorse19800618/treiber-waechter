@@ -9,11 +9,14 @@ if (args is ["--probleme", var input, var target] && Environment.GetEnvironmentV
     using var signer = ECDsa.Create();
     signer.ImportFromPem(problemKey);
     var problems = JsonSerializer.Deserialize<List<KnownProblem>>(File.ReadAllText(input), Json.Options) ?? [];
-    var text = KnownProblemSignature.Sign(new KnownProblemList { CreatedUtc = DateTime.UtcNow, Problems = problems }, signer);
+    // Gesperrte Treiberquellen stehen daneben (Kennungen wie "hp"); ohne Datei ist keine gesperrt.
+    var blockedFile = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input))!, "gesperrte-quellen.json");
+    var blockedSources = File.Exists(blockedFile) ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(blockedFile), Json.Options) ?? [] : [];
+    var text = KnownProblemSignature.Sign(new KnownProblemList { CreatedUtc = DateTime.UtcNow, Problems = problems, BlockedSources = blockedSources }, signer);
     // Genau so prüfen, wie es das Programm tut.
     var list = KnownProblemSignature.Verify(text, TrustedKeys.PublicKeyPem);
     File.WriteAllText(target, text);
-    Console.WriteLine($"{list.Problems.Count} bekannte Probleme, Signatur geprüft.");
+    Console.WriteLine($"{list.Problems.Count} bekannte Probleme, {list.BlockedSources.Count} gesperrte Quellen, Signatur geprüft.");
     return 0;
 }
 

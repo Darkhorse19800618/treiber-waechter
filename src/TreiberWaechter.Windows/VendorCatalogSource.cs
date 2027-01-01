@@ -135,7 +135,7 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
 
         var blocked = _catalog!.BlockedSha256.Select(h => h.ToLowerInvariant()).ToHashSet();
         if (CatalogRules.Validate(entry, Environment.OSVersion.Version.Build, blocked) is { } problem)
-            return new(InstallResult.Fehlgeschlagen, problem);
+            return InstallOutcome.Reject(problem);
 
         var extractDir = Path.Combine(_workRoot, "Entpackt", entry.Id);
         try
@@ -149,6 +149,8 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
             var inf = Path.GetFullPath(Path.Combine(extractDir, entry.InfPath));
             if (!inf.StartsWith(Path.GetFullPath(extractDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(inf))
                 return new(InstallResult.Fehlgeschlagen, "Die INF-Datei fehlt im Paket.");
+            // Der Prüfdienst hat schon verglichen; die Sperrliste kann seitdem aber gewachsen sein (N02).
+            if (BlocklistStore.Check([inf], _log) is { } onBlocklist) return InstallOutcome.Reject(onBlocklist);
 
             // pnputil installiert nur gültig signierte Treiber (N01) und nur auf passende Geräte.
             var (exit, output) = DriverBackup.Run("pnputil.exe", $"/add-driver \"{inf}\" /install", TimeSpan.FromMinutes(15));
@@ -159,8 +161,12 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
                 0 => new(InstallResult.Installiert, "Installiert."),
                 ErrorSuccessRebootRequired => new(InstallResult.NeustartNoetig, "Neustart nötig."),
                 ErrorNoMoreItems => new(InstallResult.Fehlgeschlagen, "Windows hat den Treiber für kein Gerät übernommen."),
-                _ => new(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {exit}."),
+                _ => OemInstall.PnpUtilFailure(exit),
             };
+        }
+        catch (PackageRejectedException ex)
+        {
+            return InstallOutcome.Reject(ex.Message);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or CatalogException or UnauthorizedAccessException)
         {
@@ -173,41 +179,9 @@ public sealed class VendorCatalogSource : IDriverSource, IDisposable
     }
 
     /// <summary>Lädt fortsetzbar (F05) und prüft Größe und SHA-256 gegen die Liste.</summary>
-    private async Task<string> DownloadAsync(CatalogEntry entry, CancellationToken ct)
-    {
-        Directory.CreateDirectory(Downloads);
-        var target = Path.Combine(Downloads, entry.Sha256.ToLowerInvariant() + "." + entry.PackageType.ToLowerInvariant());
-        var partial = target + ".teil";
-
-        if (!File.Exists(target))
-        {
-            var have = File.Exists(partial) ? new FileInfo(partial).Length : 0;
-            using var request = new HttpRequestMessage(HttpMethod.Get, entry.Url);
-            if (have > 0) request.Headers.Range = new RangeHeaderValue(have, null);
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if ((int)response.StatusCode is >= 300 and < 400)
-                throw new HttpRequestException("Der Herstellerserver leitet um; die Treiberliste muss aktualisiert werden.");
-            response.EnsureSuccessStatusCode();
-            var append = have > 0 && response.StatusCode == System.Net.HttpStatusCode.PartialContent;
-            await using (var file = new FileStream(partial, append ? FileMode.Append : FileMode.Create, FileAccess.Write))
-            await using (var body = await response.Content.ReadAsStreamAsync(ct))
-            {
-                await body.CopyToAsync(file, ct);
-            }
-            File.Move(partial, target, overwrite: true);
-        }
-
-        var info = new FileInfo(target);
-        string hash;
-        await using (var stream = File.OpenRead(target))
-            hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct));
-        if ((entry.Size > 0 && info.Length != entry.Size) || !string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase))
-        {
-            File.Delete(target);
-            throw new InvalidDataException("Die Prüfsumme des Pakets stimmt nicht. Es wurde verworfen.");
-        }
-        return target;
-    }
+    private Task<string> DownloadAsync(CatalogEntry entry, CancellationToken ct) =>
+        PackageDownload.FetchAsync(_http, entry.Url, Path.Combine(Downloads, entry.Sha256.ToLowerInvariant() + "." + entry.PackageType.ToLowerInvariant()),
+            entry.Sha256, ct, entry.Size);
 
     private bool EnoughSpace(long bytes)
     {

@@ -53,7 +53,7 @@ public sealed class BetaTests : IDisposable
         Assert.Equal("Alle Treiber sind aktuell.", await Run());
         Assert.Null(Dto.OfferKey);
         Assert.False(Dto.BetaAllowed);
-        Assert.Empty(_history.ReadLatest(10));
+        Assert.DoesNotContain(_history.ReadLatest(10), h => h.Kind != HistoryKind.Geprueft);
     }
 
     [Fact]

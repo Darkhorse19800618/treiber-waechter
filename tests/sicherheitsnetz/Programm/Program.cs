@@ -69,6 +69,21 @@ now = await inventory.Get();
 Check("1.0 läuft nach dem kaputten Treiber", now is { HasProblem: false, Driver.Version: "1.0.0.0" }, await inventory.Describe());
 Check("Verlauf nennt das Zurücksetzen", rig.History.Any(h => h.Kind == HistoryKind.Zurueckgesetzt && h.NewVersion == "1.0.0.0" && h.InstanceId == now?.InstanceId && h.OldVersion == "3.0.0.0"));
 
+// 2b. Unsignierte und nachträglich veränderte Pakete (Abnahmekriterium, N01)
+foreach (var (folder, version) in new[] { ("unsigniert", "4.0.0.0"), ("veraendert", "5.0.0.0") })
+{
+    Console.WriteLine($"--- Paket {folder}: muss abgelehnt werden");
+    await rig.Offer(folder, version, id);
+    Check($"1.0 läuft weiter ({folder})", await inventory.Get() is { HasProblem: false, Driver.Version: "1.0.0.0" }, await inventory.Describe());
+    Check($"Verlauf nennt die Ablehnung ({folder})", rig.History.Any(h => h.Kind == HistoryKind.Abgelehnt && h.NewVersion == version));
+}
+
+// 2c. Netzwerkdrucker (F01)
+Console.WriteLine("--- Netzwerkdrucker");
+var printers = (await new WmiDeviceInventory().GetDevicesAsync(CancellationToken.None)).Where(d => d.DisplayOnly).ToList();
+foreach (var p in printers) Console.WriteLine($"  {p.Name}: {p.Driver?.Version} vom {p.Driver?.Date:dd.MM.yyyy}, {p.Driver?.Provider}, {p.Driver?.InfName}, signiert {p.Driver?.IsSigned}");
+Check("Nur der echte Netzwerkdrucker wird erkannt, mit Treiberversion", printers is [{ Name: "Testdrucker im Netz", Driver.Version: not null }]);
+
 // 3. Alter Treiber ist nicht mehr im Treiberspeicher: nur unsere Sicherung kann helfen
 Console.WriteLine("--- Alter Treiber aus dem Treiberspeicher gelöscht");
 var second = new Rig(inventory, packages, Path.Combine(work, "geloescht"));
@@ -177,6 +192,7 @@ internal sealed partial class TestSource(string packages) : IDriverSource
         {
             0 => new InstallOutcome(InstallResult.Installiert, "Installiert."),
             3010 => new InstallOutcome(InstallResult.NeustartNoetig, "Neustart nötig."),
+            _ when DriverSignatureErrors.IsSignatureError(code) => InstallOutcome.Reject($"Signatur nicht anerkannt (Code 0x{code:X8})."),
             _ => new InstallOutcome(InstallResult.Fehlgeschlagen, $"pnputil meldet Code {code}."),
         });
     }
