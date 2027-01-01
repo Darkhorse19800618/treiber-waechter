@@ -7,12 +7,12 @@ $daten = Join-Path $env:ProgramData 'TreiberWaechter'
 $namen = 'TreiberWaechter.Dienst', 'TreiberWaechter'
 $ergebnis = [Collections.Generic.List[object]]::new()
 
-function Frage([string]$befehl) {
+function Frage([string]$befehl, [string]$daten = 'null') {
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'TreiberWaechter.Dienst', 'InOut')
     try {
         $pipe.Connect(5000)
         $w = [IO.StreamWriter]::new($pipe, [Text.UTF8Encoding]::new($false)); $w.AutoFlush = $true
-        $w.WriteLine("{`"command`":`"$befehl`"}")
+        $w.WriteLine("{`"command`":`"$befehl`",`"data`":$daten}")
         return [IO.StreamReader]::new($pipe, [Text.Encoding]::UTF8).ReadLine() | ConvertFrom-Json
     } finally { $pipe.Dispose() }
 }
@@ -77,10 +77,13 @@ Miss 'Leerlauf nach Prüfung' $Sekunden
 # Fenster öffnen und wieder schließen: Danach soll der Speicher wieder frei sein.
 Start-Process "$ziel\TreiberWaechter.exe"
 Start-Sleep 20
+# Wie ein länger benutztes Fenster auf einem PC mit vielen Geräten (am 01.01.2027 auf einem echten PC: danach 56 MB).
+1..150 | ForEach-Object { Frage 'verlauf' '2000' | Out-Null }
+Write-Host ("Dienst nach vielen Anfragen: {0:0.0} MB" -f (Privat (Get-Process TreiberWaechter.Dienst).Id))
 Write-Host ("Oberfläche mit offenem Fenster: {0:0.0} MB" -f (Privat (Get-Process TreiberWaechter).Id))
 (Get-Process TreiberWaechter).CloseMainWindow() | Out-Null
 Start-Sleep 5
-Miss 'Leerlauf nach geschlossenem Fenster' 65
+Miss 'Leerlauf nach geschlossenem Fenster' 200
 
 $ergebnis | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 if ($env:GITHUB_STEP_SUMMARY) {
