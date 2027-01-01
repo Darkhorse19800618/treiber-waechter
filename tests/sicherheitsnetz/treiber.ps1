@@ -63,7 +63,7 @@ if ($LASTEXITCODE) { exit 1 }
 @echo off
 set DOTNET_ROOT=$(Split-Path (Get-Command dotnet).Source)
 "$bau\TreiberWaechter.Sicherheitsnetz.exe" "$ordner" "$env:RUNNER_TEMP\sn" > "$ausgabe" 2>&1
-echo ENDE %errorlevel%>> "$ausgabe"
+>> "$ausgabe" echo ENDE %errorlevel%
 "@ | Set-Content "$env:RUNNER_TEMP\start.cmd" -Encoding ascii
 schtasks /create /tn Sicherheitsnetz /tr "$env:RUNNER_TEMP\start.cmd" /sc once /st 00:00 /ru SYSTEM /rl HIGHEST /f | Out-Null
 schtasks /run /tn Sicherheitsnetz | Out-Null
