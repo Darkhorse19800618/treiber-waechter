@@ -1,0 +1,49 @@
+# Vorübergehend: Programm mit echtem Dienst starten und fotografieren.
+name: Abnahme-Bild
+on:
+  push:
+    branches: [claude/project-thread-ynpabn]
+    paths: ['.github/workflows/abnahme-bild.yml']
+permissions: { contents: read }
+jobs:
+  bild:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: '10.0.x' }
+      - shell: pwsh
+        run: |
+          foreach ($p in 'Dienst', 'App') { dotnet publish "src/TreiberWaechter.$p" -c Release -r win-x64 --self-contained -p:DebugType=none -v q -o paket/Programm; if ($LASTEXITCODE) { exit 1 } }
+          Copy-Item installer/* paket -Recurse
+          Add-PrinterDriver -Name 'Generic / Text Only'; Add-PrinterPort -Name 'IP_192.0.2.10' -PrinterHostAddress '192.0.2.10'
+          Add-Printer -Name 'Testdrucker im Netz' -DriverName 'Generic / Text Only' -PortName 'IP_192.0.2.10'
+          $daten = "$env:ProgramData\TreiberWaechter"; New-Item -ItemType Directory -Force $daten | Out-Null
+          '{ "mode": "NurMelden", "autoUpdateProgram": false }' | Set-Content "$daten/einstellungen.json"
+          '' | powershell.exe -NoProfile -ExecutionPolicy Bypass -File paket/setup/install.ps1
+          function Frage([string]$b) {
+            $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'TreiberWaechter.Dienst', 'InOut')
+            try { $pipe.Connect(5000); $w = [IO.StreamWriter]::new($pipe, [Text.UTF8Encoding]::new($false)); $w.AutoFlush = $true; $w.WriteLine("{`"command`":`"$b`"}")
+              return [IO.StreamReader]::new($pipe, [Text.Encoding]::UTF8).ReadLine() | ConvertFrom-Json } finally { $pipe.Dispose() } }
+          $ende = (Get-Date).AddSeconds(120); while ((Get-Date) -lt $ende) { try { if ((Frage 'status').data.devices.Count) { break } } catch {}; Start-Sleep 2 }
+          1..300 | ForEach-Object { $c = [IO.Pipes.NamedPipeClientStream]::new('.', 'TreiberWaechter.Dienst', 'InOut'); try { $c.Connect(2000) } catch { "nicht verbunden: $_" }; $c.Dispose() }
+          Start-Sleep 2; "Dienst nach 300 abgebrochenen Verbindungen: $((Get-Service TreiberWaechter).Status), antwortet: $((Frage 'status').ok)"
+          (Frage 'jetzt-pruefen').message
+          $ende = (Get-Date).AddSeconds(420); Start-Sleep 5; while ((Get-Date) -lt $ende -and (Frage 'status').data.isBusy) { Start-Sleep 4 }
+          (Frage 'status').data | Select-Object lastCheckResult, isBusy | Format-List
+          (Frage 'status').data.devices | Where-Object deviceClass -eq 'Printer' | Format-List name, version, driverDate, provider, isSigned, state, note
+          (Frage 'verlauf').data | Select-Object -First 8 kind, source, message | Format-List
+          Get-Process TreiberWaechter -ErrorAction SilentlyContinue | Stop-Process -Force
+          $app = Start-Process "$env:ProgramFiles\TreiberWaechter\TreiberWaechter.exe" -PassThru; Start-Sleep 8
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+          function Bild($n) {
+            $s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height
+            [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$b.Size); $m=New-Object IO.MemoryStream; $b.Save($m,[Drawing.Imaging.ImageFormat]::Png)
+            $t=[Convert]::ToBase64String($m.ToArray()); for($i=0;$i -lt $t.Length;$i+=4000){ Write-Host "BILD $n $($t.Substring($i,[Math]::Min(4000,$t.Length-$i)))" } }
+          $root=[Windows.Automation.AutomationElement]::RootElement
+          function Waehle($name){ $root.FindFirst('Descendants',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,$name))).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep 3 }
+          Waehle 'Testdrucker im Netz'; Bild a
+          Waehle 'Verlauf'; Bild b
+          Waehle 'Einstellungen'; Bild c
+          Stop-Process $app -Force
